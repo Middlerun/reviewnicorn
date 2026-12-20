@@ -19,6 +19,14 @@ Item {
 
     implicitHeight: content.height + 24
 
+    // One piece of the line under the title.
+    component Cell: Item {
+        default property alias content: holder.data
+        width: holder.childrenRect.width
+        height: 22
+        Item { id: holder; anchors.fill: parent }
+    }
+
     Column {
         id: content
         x: 18
@@ -41,56 +49,80 @@ Item {
         }
         Item {
             width: parent.width
-            height: 22
-            Row {
-                anchors.verticalCenter: parent.verticalCenter
+            height: line.height
+            // Wraps when the branch names are long, staying clear of the counts at the right. Each piece
+            // sits in a cell of one height, which is what centres them on their line.
+            Flow {
+                id: line
+                width: parent.width - counts.width - 16
                 spacing: 8
-                Badge { anchors.verticalCenter: parent.verticalCenter; text: root.state[0]; tint: root.state[1]; icon: root.state[2]; filled: true }
-                Avatar { anchors.verticalCenter: parent.verticalCenter; user: root.details.author; size: 18 }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: root.details.author.login || "ghost"
-                    color: Theme.text; font.pixelSize: 13; font.weight: Font.Medium
+                Cell {
+                    Badge { anchors.verticalCenter: parent.verticalCenter; text: root.state[0]; tint: root.state[1]; icon: root.state[2]; filled: true }
                 }
-                Text { anchors.verticalCenter: parent.verticalCenter; text: "wants to merge"; color: Theme.secondary; font.pixelSize: 13 }
-                BranchLabel { anchors.verticalCenter: parent.verticalCenter; name: root.details.headRefName }
-                Icon { anchors.verticalCenter: parent.verticalCenter; name: "arrow-right"; size: 12; color: Theme.secondary }
-                BranchLabel { anchors.verticalCenter: parent.verticalCenter; name: root.details.baseRefName }
-                IconButton {
-                    visible: !!root.details.stack.entries
-                    anchors.verticalCenter: parent.verticalCenter
-                    icon: "layers"
-                    text: visible ? "Stack " + root.details.stack.position + "/" + root.details.stack.entries.length : ""
-                    tip: "This pull request is part of a stack. Choose another to open it."
-                    onClicked: stackMenu.popup()
-                    AppMenu {
-                        id: stackMenu
-                        Repeater {
-                            model: root.details.stack.entries ? root.details.stack.entries.slice().reverse() : []
-                            AppMenuItem {
-                                required property var modelData
-                                text: modelData.position + ". " + modelData.title + " #" + modelData.number
-                                enabled: modelData.id !== root.details.id
-                                onTriggered: App.open(modelData.id)
+                Cell {
+                    Avatar { anchors.verticalCenter: parent.verticalCenter; user: root.details.author; size: 18 }
+                }
+                Cell {
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.details.author.login || "ghost"
+                        color: Theme.text; font.pixelSize: 13; font.weight: Font.Medium
+                    }
+                }
+                Cell {
+                    Text { anchors.verticalCenter: parent.verticalCenter; text: "wants to merge"; color: Theme.secondary; font.pixelSize: 13 }
+                }
+                Cell {
+                    BranchLabel { anchors.verticalCenter: parent.verticalCenter; name: root.details.headRefName }
+                }
+                Cell {
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "arrow-right"; size: 12; color: Theme.secondary }
+                }
+                Cell {
+                    BranchLabel { anchors.verticalCenter: parent.verticalCenter; name: root.details.baseRefName }
+                }
+                Cell { visible: !!root.details.stack.entries;
+                    IconButton {
+                        visible: !!root.details.stack.entries
+                        anchors.verticalCenter: parent.verticalCenter
+                        icon: "layers"
+                        text: visible ? "Stack " + root.details.stack.position + "/" + root.details.stack.entries.length : ""
+                        tip: "This pull request is part of a stack. Choose another to open it."
+                        onClicked: stackMenu.popup()
+                        AppMenu {
+                            id: stackMenu
+                            Repeater {
+                                model: root.details.stack.entries ? root.details.stack.entries.slice().reverse() : []
+                                AppMenuItem {
+                                    required property var modelData
+                                    text: modelData.position + ". " + modelData.title + " #" + modelData.number
+                                    enabled: modelData.id !== root.details.id
+                                    onTriggered: App.open(modelData.id)
+                                }
                             }
                         }
                     }
                 }
-                Row {
-                    visible: !!root.decision
-                    anchors.verticalCenter: parent.verticalCenter
-                    leftPadding: 6
-                    spacing: 4
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: root.decision ? root.decision[2] : ""; size: 12; color: root.decision ? root.decision[1] : Theme.secondary }
-                    Text {
-                        text: root.decision ? root.decision[0] : ""
-                        color: root.decision ? root.decision[1] : Theme.secondary
-                        font.pixelSize: 11; font.weight: Font.DemiBold
+                Cell { visible: !!root.decision;
+                    Row {
+                        visible: !!root.decision
+                        anchors.verticalCenter: parent.verticalCenter
+                        leftPadding: 6
+                        spacing: 4
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: root.decision ? root.decision[2] : ""; size: 12; color: root.decision ? root.decision[1] : Theme.secondary }
+                        Text {
+                            text: root.decision ? root.decision[0] : ""
+                            color: root.decision ? root.decision[1] : Theme.secondary
+                            font.pixelSize: 11; font.weight: Font.DemiBold
+                        }
                     }
                 }
             }
             Row {
-                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                id: counts
+                anchors.right: parent.right
+                height: 22
+                topPadding: 3
                 spacing: 8
                 Text { text: root.store.fileCount + " files"; color: Theme.secondary; font.pixelSize: 13 }
                 Text { text: "+" + root.details.additions; color: Theme.green; font.pixelSize: 13 }

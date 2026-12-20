@@ -3,24 +3,27 @@
 #include "html.h"
 #include "theme.h"
 
-#include <QAbstractTextDocumentLayout>
+#include <litehtml.h>
+
 #include <QCache>
 #include <QClipboard>
+#include <QFile>
+#include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QNetworkAccessManager>
+#include <QMutex>
 #include <QNetworkReply>
 #include <QPainter>
-#include <QPointer>
+#include <QPainterPath>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSGImageNode>
-#include <QSGRectangleNode>
-#include <QSGTextNode>
-#include <QTextCursor>
-#include <QTextList>
-#include <QTextLayout>
-#include <QTextTable>
 
 namespace {
+
+/// How tall a strip is, and how far beyond the visible part strips are kept painted.
+constexpr int StripHeight = 256;
+constexpr qreal Margin = 384;
 
 QNetworkAccessManager &network() {
     static QNetworkAccessManager manager;
@@ -29,7 +32,8 @@ QNetworkAccessManager &network() {
 
 /// Pictures already fetched, shared by every piece of text, up to 64 MB. When a pull request is loaded
 /// again its text is made again, and a picture that had to be fetched a second time would leave a gap
-/// until it arrived, moving everything below it.
+/// until it arrived, moving everything below it. The lightbox reads them from another thread.
+QMutex fetchedLock;
 QCache<QString, QImage> &fetched() {
     static QCache<QString, QImage> cache(64 * 1024);
     return cache;
@@ -41,98 +45,389 @@ QString pictureKey(const QUrl &url) {
     return url.toString(url.query().contains(QLatin1String("jwt=")) ? QUrl::RemoveQuery : QUrl::None);
 }
 
-/// Where a picture's `width` attribute is kept once the picture has been given a fitted size.
-constexpr int AskedWidth = QTextFormat::UserProperty + 1;
-constexpr qreal CellPaddingX = 12, CellPaddingY = 6;
-/// Marks on characters: inline code, the spaces added either side of it, and (plus one) the folding
-/// section a summary line opens.
-constexpr int InlineCode = QTextFormat::UserProperty + 2;
-constexpr int CodeSpace = QTextFormat::UserProperty + 3;
-constexpr int Section = QTextFormat::UserProperty + 4;
-/// The padding Html::tidy gives a code block.
-constexpr qreal CodePadding = 12;
-
-void eachTable(QTextFrame *frame, const std::function<void(QTextTable *)> &visit) {
-    for (QTextFrame *child : frame->childFrames()) {
-        if (auto *table = qobject_cast<QTextTable *>(child)) visit(table);
-        eachTable(child, visit);
-    }
+QImage kept(const QUrl &url) {
+    const QMutexLocker locker(&fetchedLock);
+    const QImage *image = fetched().object(pictureKey(url));
+    return image ? *image : QImage();
 }
 
-/// The root of what is drawn, holding the textures its rounded corners share.
-struct Drawing : QSGNode {
-    std::vector<std::unique_ptr<QSGTexture>> textures;
-};
+void keep(const QUrl &url, const QImage &image) {
+    const QMutexLocker locker(&fetchedLock);
+    fetched().insert(pictureKey(url), new QImage(image), qMax(1, int(image.sizeInBytes() / 1024)));
+}
 
-/// Adds rounded rectangles of one colour and corner radius: plain rectangles for the body, and a quarter
-/// of one small picture of a disc for each corner, so a tall code block costs no more than a short one.
-class Rounded {
+/// The address of the first picture inside an element, or empty.
+QString pictureIn(const litehtml::element::ptr &element) {
+    if (!element) return {};
+    if (qstrcmp(element->get_tagName(), "img") == 0) return QString::fromUtf8(element->get_attr("src", ""));
+    for (const auto &child : element->children()) {
+        if (const QString found = pictureIn(child); !found.isEmpty()) return found;
+    }
+    return {};
+}
+
+/// The picture a link is for: the one it shows, or the one its address plainly names.
+QString pictureFor(const QString &address, const litehtml::element::ptr &anchor) {
+    static const QRegularExpression imageFile(QStringLiteral("\\.(png|jpe?g|gif|webp)($|[?#])"), QRegularExpression::CaseInsensitiveOption);
+    const QString shown = pictureIn(anchor);
+    return !shown.isEmpty() ? shown : imageFile.match(address).hasMatch() ? address : QString();
+}
+
+QColor colorOf(const litehtml::web_color &color) { return QColor(color.red, color.green, color.blue, color.alpha); }
+QRectF rectOf(const litehtml::position &box) { return QRectF(float(box.x), float(box.y), float(box.width), float(box.height)); }
+/// Edges on whole pixels, so hairlines and flat fills come out crisp.
+QRectF snapped(const QRectF &rect) {
+    const qreal left = std::round(rect.left()), top = std::round(rect.top());
+    return QRectF(left, top, std::round(rect.right()) - left, std::round(rect.bottom()) - top);
+}
+
+bool isRounded(const litehtml::border_radiuses &radius) {
+    return float(radius.top_left_x) > 0 || float(radius.top_right_x) > 0 || float(radius.bottom_right_x) > 0 || float(radius.bottom_left_x) > 0;
+}
+
+QPainterPath roundedPath(const QRectF &r, const litehtml::border_radiuses &radius) {
+    const qreal tl = float(radius.top_left_x), tr = float(radius.top_right_x), br = float(radius.bottom_right_x), bl = float(radius.bottom_left_x);
+    QPainterPath path;
+    path.moveTo(r.left() + tl, r.top());
+    path.lineTo(r.right() - tr, r.top());
+    if (tr > 0) path.arcTo(r.right() - 2 * tr, r.top(), 2 * tr, 2 * tr, 90, -90);
+    path.lineTo(r.right(), r.bottom() - br);
+    if (br > 0) path.arcTo(r.right() - 2 * br, r.bottom() - 2 * br, 2 * br, 2 * br, 0, -90);
+    path.lineTo(r.left() + bl, r.bottom());
+    if (bl > 0) path.arcTo(r.left(), r.bottom() - 2 * bl, 2 * bl, 2 * bl, 270, -90);
+    path.lineTo(r.left(), r.top() + tl);
+    if (tl > 0) path.arcTo(r.left(), r.top(), 2 * tl, 2 * tl, 180, -90);
+    path.closeSubpath();
+    return path;
+}
+
+/// Holds the painter to the clipping litehtml asks for, for as long as it lives.
+class Clipped {
 public:
-    Rounded(QQuickWindow *window, Drawing *root, const QColor &color, qreal radius) : window(window), root(root), color(color), radius(radius) {}
-
-    void add(const QRectF &rect) {
-        const QRectF box(std::round(rect.x()), std::round(rect.y()), std::round(rect.width()), std::round(rect.height()));
-        if (box.width() < 2 * radius || box.height() < 2 * radius) return plain(box);
-        plain(box.adjusted(0, radius, 0, -radius));
-        plain(QRectF(box.left() + radius, box.top(), box.width() - 2 * radius, radius));
-        plain(QRectF(box.left() + radius, box.bottom() - radius, box.width() - 2 * radius, radius));
-        for (int corner = 0; corner < 4; ++corner) {
-            const bool right = corner % 2, bottom = corner / 2;
-            QSGImageNode *node = window->createImageNode();
-            node->setTexture(disc());
-            node->setOwnsTexture(false);
-            node->setFiltering(QSGTexture::Linear);
-            const QSizeF half = QSizeF(disc()->textureSize()) / 2;
-            node->setSourceRect(QRectF(right ? half.width() : 0, bottom ? half.height() : 0, half.width(), half.height()));
-            node->setRect(QRectF(right ? box.right() - radius : box.left(), bottom ? box.bottom() - radius : box.top(), radius, radius));
-            root->appendChildNode(node);
+    Clipped(QPainter *painter, const litehtml::clipping *clip) : painter(painter) {
+        painter->save();
+        for (; clip; clip = clip->parent()) {
+            QRectF box = rectOf(clip->pos());
+            if (!clip->clips_x()) { box.setLeft(-1e6); box.setRight(1e6); }
+            if (!clip->clips_y()) { box.setTop(-1e6); box.setBottom(1e6); }
+            if (isRounded(clip->radius())) painter->setClipPath(roundedPath(box, clip->radius()), Qt::IntersectClip);
+            else painter->setClipRect(box, Qt::IntersectClip);
         }
     }
+    ~Clipped() { painter->restore(); }
 
 private:
-    void plain(const QRectF &rect) {
-        QSGRectangleNode *node = window->createRectangleNode();
-        node->setRect(rect);
-        node->setColor(color);
-        root->appendChildNode(node);
-    }
-    QSGTexture *disc() {
-        if (texture) return texture;
-        const int across = qMax(2, int(std::ceil(2 * radius * window->effectiveDevicePixelRatio())));
-        QImage image(across, across, QImage::Format_ARGB32_Premultiplied);
-        image.fill(Qt::transparent);
-        QPainter painter(&image);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(color);
-        painter.drawEllipse(QRectF(0, 0, across, across));
-        painter.end();
-        texture = window->createTextureFromImage(image, QQuickWindow::TextureHasAlphaChannel);
-        root->textures.emplace_back(texture);
-        return texture;
-    }
-
-    QQuickWindow *window;
-    Drawing *root;
-    QColor color;
-    qreal radius;
-    QSGTexture *texture = nullptr;
+    QPainter *painter;
 };
 
-/// A code block is a table too (Html::tidy), told apart by having no border.
-bool isCodeBlock(const QTextTable *table) { return table->format().border() == 0; }
+QPainter *painterOf(litehtml::uint_ptr handle) { return reinterpret_cast<QPainter *>(handle); }
+
+struct Face {
+    QFont font;
+    qreal ascent = 0;
+};
+
+/// A stylesheet is parsed once and shared by every piece of text that uses it.
+std::shared_ptr<litehtml::css> parsed(const QString &text, litehtml::cascade_scope scope) {
+    auto sheet = std::make_shared<litehtml::css>();
+    sheet->set_cascade_scope(scope);
+    sheet->parse_css_stylesheet(text.toStdString(), "", nullptr);
+    sheet->sort_selectors();
+    return sheet;
+}
+
+std::shared_ptr<litehtml::css> builtInStyles() {
+    static const auto sheet = parsed(QString::fromUtf8(litehtml::master_css), litehtml::cascade_scope_user_agent);
+    return sheet;
+}
+
+/// GitHub's Markdown stylesheet for the current theme, with this app's fonts and colours laid over it.
+std::shared_ptr<litehtml::css> gitHubStyles(int pixelSize) {
+    const Theme &theme = Theme::shared();
+    const QString key = QStringLiteral("%1|%2|%3|%4").arg(theme.dark).arg(pixelSize).arg(theme.accent.name(), theme.text.name());
+    static QHash<QString, std::shared_ptr<litehtml::css>> sheets;
+    if (const auto found = sheets.constFind(key); found != sheets.constEnd()) return *found;
+    QFile file(theme.dark ? QStringLiteral(":/qt/qml/Reviewnicorn/resources/github-markdown-dark.css")
+                          : QStringLiteral(":/qt/qml/Reviewnicorn/resources/github-markdown-light.css"));
+    file.open(QIODevice::ReadOnly);
+    QString text = QString::fromUtf8(file.readAll());
+    text += QStringLiteral(
+        "html, body { margin: 0; padding: 0; background: transparent; }"
+        ".markdown-body { font-size: %1px; font-family: \"%2\"; color: %3; background-color: transparent; }"
+        ".markdown-body code, .markdown-body tt, .markdown-body pre, .markdown-body kbd, .markdown-body samp { font-family: \"%4\"; }"
+        // Long lines of code wrap: there is no sideways scrolling inside a comment.
+        ".markdown-body pre, .markdown-body pre code { white-space: pre-wrap; word-wrap: break-word; overflow: visible; }"
+        ".markdown-body a { color: %5; }"
+        ".markdown-body img { max-width: 100%; height: auto; }"
+        // GitHub draws no line under a heading that opens a comment.
+        ".markdown-body > h1:first-child, .markdown-body > h2:first-child { border-bottom: none; padding-bottom: 0; }"
+        // The summary line of a folding section (Html::fold).
+        ".markdown-body a.fold, .markdown-body a.fold:hover { color: %3; text-decoration: none; cursor: pointer; }"
+        "::selection { background-color: %6; color: %3; }")
+            .arg(pixelSize).arg(QGuiApplication::font().family(), theme.text.name(), theme.monoFamily(), theme.accent.name(),
+                 theme.textSelection.name(QColor::HexArgb).replace(1, 2, QString()) + theme.textSelection.name(QColor::HexArgb).mid(1, 2));
+    const auto sheet = parsed(text, litehtml::cascade_scope_user);
+    sheets.insert(key, sheet);
+    return sheet;
+}
 
 } // namespace
 
+// MARK: What litehtml draws through
+
+class RichText::Page : public litehtml::document_container {
+public:
+    explicit Page(RichText *owner) : owner(owner) {}
+    ~Page() override {
+        // The document lets go of its fonts as it goes, so it goes first.
+        document.reset();
+    }
+
+    RichText *owner;
+    litehtml::document::ptr document;
+
+    struct Picture {
+        QUrl url;
+        QImage image;
+        /// The picture at the size it was last drawn, in device pixels.
+        QImage scaled;
+    };
+    std::vector<Picture> pictures;
+
+    // Fonts and text
+
+    litehtml::uint_ptr create_font(const litehtml::font_description &wanted, const litehtml::document *, litehtml::font_metrics *metrics) override {
+        auto *face = new Face;
+        QStringList families;
+        for (QString name : QString::fromStdString(wanted.family).split(u',')) {
+            name = name.trimmed().remove(u'"').remove(u'\'');
+            if (name == QLatin1String("monospace") || name == QLatin1String("ui-monospace")) families << Theme::shared().monoFamily();
+            else if (name == QLatin1String("sans-serif") || name == QLatin1String("system-ui") || name.startsWith(QLatin1String("-apple"))) families << QGuiApplication::font().family();
+            else if (!name.isEmpty()) families << name;
+        }
+        face->font = QGuiApplication::font();
+        if (!families.isEmpty()) face->font.setFamilies(families);
+        face->font.setPixelSize(qMax(1, qRound(float(wanted.size))));
+        face->font.setWeight(QFont::Weight(qBound(100, wanted.weight, 900)));
+        face->font.setItalic(wanted.style == litehtml::font_style_italic);
+        face->font.setUnderline(wanted.decoration_line & litehtml::text_decoration_line_underline);
+        face->font.setStrikeOut(wanted.decoration_line & litehtml::text_decoration_line_line_through);
+        const QFontMetricsF measured(face->font);
+        face->ascent = std::round(measured.ascent());
+        if (metrics) {
+            metrics->font_size = wanted.size;
+            metrics->ascent = float(face->ascent);
+            metrics->descent = float(std::round(measured.descent()));
+            metrics->height = metrics->ascent + metrics->descent;
+            metrics->x_height = float(measured.xHeight());
+            metrics->ch_width = float(measured.horizontalAdvance(u'0'));
+            // Spaces are drawn too, so that underlines and the selection highlight run through them.
+            metrics->draw_spaces = true;
+            metrics->sub_shift = wanted.size / 5;
+            metrics->super_shift = wanted.size / 3;
+        }
+        return reinterpret_cast<litehtml::uint_ptr>(face);
+    }
+    void delete_font(litehtml::uint_ptr font) override { delete reinterpret_cast<Face *>(font); }
+    litehtml::pixel_t text_width(const char *text, litehtml::uint_ptr font) override {
+        // Whole pixels: words are drawn one at a time, each starting on a pixel, so fractional widths
+        // would make the gaps between them uneven.
+        return float(std::round(QFontMetricsF(reinterpret_cast<Face *>(font)->font).horizontalAdvance(QString::fromUtf8(text))));
+    }
+    void draw_text(litehtml::uint_ptr handle, const char *text, const litehtml::draw_text_opt &options) override {
+        const Face *face = reinterpret_cast<Face *>(options.font);
+        QPainter *painter = painterOf(handle);
+        const Clipped clipped(painter, options.clip);
+        painter->setFont(face->font);
+        painter->setPen(colorOf(options.color));
+        painter->drawText(QPointF(std::round(float(options.pos.x)), std::round(float(options.pos.y)) + face->ascent), QString::fromUtf8(text));
+    }
+    litehtml::pixel_t pt_to_px(float points) const override { return points * 96 / 72; }
+    litehtml::pixel_t get_default_font_size() const override { return owner->size; }
+    const char *get_default_font_name() const override { return "sans-serif"; }
+    void transform_text(std::string &text, litehtml::text_transform transform) override {
+        const QString original = QString::fromStdString(text);
+        if (transform == litehtml::text_transform_uppercase) text = original.toUpper().toStdString();
+        else if (transform == litehtml::text_transform_lowercase) text = original.toLower().toStdString();
+    }
+
+    // Shapes
+
+    void draw_list_marker(litehtml::uint_ptr handle, const litehtml::list_marker &marker, const litehtml::clipping *clip) override {
+        QPainter *painter = painterOf(handle);
+        const Clipped clipped(painter, clip);
+        painter->setRenderHint(QPainter::Antialiasing);
+        const QRectF box = rectOf(marker.pos);
+        if (marker.marker_type == litehtml::list_style_type_square) {
+            painter->fillRect(snapped(box), colorOf(marker.color));
+        } else if (marker.marker_type == litehtml::list_style_type_circle) {
+            painter->setPen(QPen(colorOf(marker.color), 1));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawEllipse(box.adjusted(0.5, 0.5, -0.5, -0.5));
+        } else {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(colorOf(marker.color));
+            painter->drawEllipse(box);
+        }
+    }
+    void draw_solid_fill(litehtml::uint_ptr handle, const litehtml::background_layer &layer, const litehtml::web_color &color, const litehtml::clipping *clip) override {
+        if (color.alpha == 0) return;
+        QPainter *painter = painterOf(handle);
+        const Clipped clipped(painter, clip);
+        if (isRounded(layer.border_radius)) {
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->fillPath(roundedPath(snapped(rectOf(layer.border_box)), layer.border_radius), colorOf(color));
+        } else {
+            painter->setRenderHint(QPainter::Antialiasing, false);
+            painter->fillRect(snapped(rectOf(layer.border_box)), colorOf(color));
+        }
+    }
+    void draw_linear_gradient(litehtml::uint_ptr, const litehtml::background_layer &, const litehtml::background_layer::linear_gradient &, const litehtml::clipping *) override {}
+    void draw_radial_gradient(litehtml::uint_ptr, const litehtml::background_layer &, const litehtml::background_layer::radial_gradient &, const litehtml::clipping *) override {}
+    void draw_conic_gradient(litehtml::uint_ptr, const litehtml::background_layer &, const litehtml::background_layer::conic_gradient &, const litehtml::clipping *) override {}
+    void draw_borders(litehtml::uint_ptr handle, const litehtml::borders &borders, const litehtml::position &position, bool, const litehtml::clipping *clip) override {
+        QPainter *painter = painterOf(handle);
+        const Clipped clipped(painter, clip);
+        const QRectF box = snapped(rectOf(position));
+        const auto shown = [](const litehtml::border &side) {
+            return float(side.width) > 0 && side.style != litehtml::border_style_none && side.style != litehtml::border_style_hidden;
+        };
+        if (isRounded(borders.radius) && shown(borders.top) && shown(borders.bottom) && shown(borders.left) && shown(borders.right)) {
+            // An outline of one width and colour all round, which is all GitHub's stylesheet rounds.
+            const qreal wide = float(borders.top.width);
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->setPen(QPen(colorOf(borders.top.color), wide));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawPath(roundedPath(box.adjusted(wide / 2, wide / 2, -wide / 2, -wide / 2), borders.radius));
+            return;
+        }
+        painter->setRenderHint(QPainter::Antialiasing, false);
+        const auto side = [&](const litehtml::border &edge, const QRectF &rect) {
+            if (shown(edge)) painter->fillRect(rect, colorOf(edge.color));
+        };
+        const auto wide = [](const litehtml::border &edge) { return qMax<qreal>(1, std::round(float(edge.width))); };
+        side(borders.top, QRectF(box.left(), box.top(), box.width(), wide(borders.top)));
+        side(borders.bottom, QRectF(box.left(), box.bottom() - wide(borders.bottom), box.width(), wide(borders.bottom)));
+        side(borders.left, QRectF(box.left(), box.top(), wide(borders.left), box.height()));
+        side(borders.right, QRectF(box.right() - wide(borders.right), box.top(), wide(borders.right), box.height()));
+    }
+    void draw_combobox_marker(litehtml::uint_ptr, const litehtml::position &, const litehtml::web_color &, const litehtml::clipping *) override {}
+    void draw_checkbox_marker(litehtml::uint_ptr handle, const litehtml::position &position, const litehtml::web_color &color, const litehtml::clipping *clip) override {
+        QPainter *painter = painterOf(handle);
+        const Clipped clipped(painter, clip);
+        const QRectF box = rectOf(position);
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setPen(QPen(colorOf(color), qMax(1.5, box.width() / 7), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter->setBrush(Qt::NoBrush);
+        QPainterPath tick;
+        tick.moveTo(box.left() + box.width() * 0.22, box.top() + box.height() * 0.52);
+        tick.lineTo(box.left() + box.width() * 0.43, box.top() + box.height() * 0.72);
+        tick.lineTo(box.left() + box.width() * 0.78, box.top() + box.height() * 0.3);
+        painter->drawPath(tick);
+    }
+
+    // Pictures
+
+    litehtml::uint_ptr load_image(const std::string &source, const std::string &, bool) override {
+        const QUrl url(QString::fromStdString(source));
+        for (size_t index = 0; index < pictures.size(); ++index) {
+            if (pictures[index].url == url) return index + 1;
+        }
+        Picture picture{url, kept(url), {}};
+        pictures.push_back(picture);
+        if (picture.image.isNull() && (url.scheme() == QLatin1String("https") || url.scheme() == QLatin1String("http"))) fetch(url);
+        return pictures.size();
+    }
+    void get_image_size(litehtml::uint_ptr id, litehtml::size &size) override {
+        // One that hasn't arrived takes no room; the text is laid out again when it does.
+        const QImage &image = pictures[id - 1].image;
+        size.width = image.width();
+        size.height = image.height();
+    }
+    void draw_image(litehtml::uint_ptr handle, const litehtml::background_layer &layer, litehtml::uint_ptr id, const litehtml::clipping *clip) override {
+        Picture &picture = pictures[id - 1];
+        if (picture.image.isNull()) return;
+        QPainter *painter = painterOf(handle);
+        const Clipped clipped(painter, clip);
+        const QRectF box = snapped(rectOf(layer.origin_box));
+        // Scaled down smoothly once and kept; left to the painter each time, a large screenshot drawn
+        // small comes out jagged.
+        const qreal ratio = painter->device()->devicePixelRatioF() * painter->worldTransform().m11();
+        const QSize pixels(qMax(1, qRound(box.width() * ratio)), qMax(1, qRound(box.height() * ratio)));
+        if (picture.scaled.size() != pixels) {
+            picture.scaled = pixels.width() < picture.image.width() ? picture.image.scaled(pixels, Qt::IgnoreAspectRatio, Qt::SmoothTransformation) : picture.image;
+        }
+        painter->setRenderHint(QPainter::SmoothPixmapTransform);
+        painter->drawImage(box, picture.scaled);
+    }
+    void fetch(const QUrl &url) {
+        QNetworkRequest request(url);
+        request.setRawHeader("User-Agent", "Reviewnicorn");
+        request.setTransferTimeout(30'000);
+        QNetworkReply *reply = network().get(request);
+        QObject::connect(reply, &QNetworkReply::finished, owner, [this, reply, url] {
+            reply->deleteLater();
+            QImage image;
+            if (reply->error() != QNetworkReply::NoError || !image.loadFromData(reply->readAll())) return;
+            keep(url, image);
+            for (Picture &picture : pictures) {
+                if (picture.url == url) picture.image = image;
+            }
+            // The room it takes was worked out without it.
+            if (document) document->invalidate_layout_cache();
+            owner->layOut();
+        });
+    }
+
+    // The rest
+
+    void set_caption(const char *) override {}
+    void set_base_url(const char *) override {}
+    void link(const std::shared_ptr<litehtml::document> &, const litehtml::element::ptr &) override {}
+    void on_anchor_click(const char *address, const litehtml::element::ptr &anchor) override {
+        // Not acted on here: following a link can end with this page being made again.
+        const QString link = QString::fromUtf8(address), image = pictureFor(link, anchor);
+        QMetaObject::invokeMethod(owner, [target = owner, link, image] { target->follow(link, image); }, Qt::QueuedConnection);
+    }
+    void on_mouse_event(const litehtml::element::ptr &, litehtml::mouse_event) override {}
+    void set_cursor(const char *cursor) override {
+        const QByteArray name(cursor);
+        owner->setCursor(name == "pointer" ? Qt::PointingHandCursor : name == "text" ? Qt::IBeamCursor : Qt::ArrowCursor);
+    }
+    void import_css(std::string &, const std::string &, std::string &) override {}
+    void get_viewport(litehtml::position &viewport) const override { viewport = litehtml::position(0, 0, float(owner->width()), 1e6f); }
+    litehtml::element::ptr create_element(const char *, const litehtml::string_map &, const std::shared_ptr<litehtml::document> &) override { return nullptr; }
+    void get_media_features(litehtml::media_features &media) const override {
+        media.type = litehtml::media_type_screen;
+        media.width = float(owner->width());
+        media.height = 1000;
+        media.device_width = 1920;
+        media.device_height = 1080;
+        media.color = 8;
+        media.monochrome = 0;
+        media.color_index = 256;
+        media.resolution = 96;
+    }
+    void get_language(std::string &language, std::string &culture) const override {
+        language = "en";
+        culture.clear();
+    }
+    void on_selection_change() override { owner->repaintAll(); }
+};
+
+// MARK: The item
+
 RichText::RichText(QQuickItem *parent) : QQuickItem(parent) {
     setFlag(ItemHasContents);
-    setAcceptedMouseButtons(Qt::LeftButton);
+    setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
     setAcceptHoverEvents(true);
-    setCursor(Qt::IBeamCursor);
-    document.setDocumentMargin(0);
-    // Link and code colours are written into the text, so it is made again when the theme changes.
+    // Colours come from the stylesheet, which is chosen by theme.
     connect(&Theme::shared(), &Theme::changed, this, &RichText::rebuild);
 }
+
+RichText::~RichText() = default;
+
+QImage RichText::fetchedPicture(const QUrl &url) { return kept(url); }
 
 void RichText::setHtml(const QString &html) {
     if (html == source) return;
@@ -149,415 +444,229 @@ void RichText::setPixelSize(int pixels) {
 }
 
 void RichText::rebuild() {
-    const Theme &theme = Theme::shared();
-    QFont font = QGuiApplication::font();
-    font.setPixelSize(size);
-    document.setDefaultFont(font);
-    document.setIndentWidth(26);
-    document.setHtml(Html::tidy(Html::fold(source, toggled), theme.accent.name(), theme.codeBlock.name(), theme.secondary.name()));
-    styleSummaries();
-    styleCode();
-    styleTables();
-    anchor = cursor = 0;
-    setHoveredLink({});
+    // The old page's pictures are in the shared store, so the new one has them at once.
+    auto next = std::make_unique<Page>(this);
+    const QString whole = QStringLiteral("<html><body><div class=\"markdown-body\">") + Html::fold(source, toggled) + QStringLiteral("</div></body></html>");
+    next->document = litehtml::document::createFromString(whole.toStdString().c_str(), next.get(), builtInStyles(), gitHubStyles(size));
+    page = std::move(next);
     layOut();
 }
 
-void RichText::styleSummaries() {
-    struct Run { int start; int end; QTextCharFormat format; };
-    QList<Run> runs;
-    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
-        for (auto it = block.begin(); !it.atEnd(); ++it) {
-            const QTextFragment fragment = it.fragment();
-            const QString address = fragment.charFormat().anchorHref();
-            if (!address.startsWith(QLatin1String("details:"))) continue;
-            // No longer a link, so it keeps the colour of the text around it; found again by its mark.
-            QTextCharFormat format = fragment.charFormat();
-            format.setAnchor(false);
-            format.clearProperty(QTextFormat::AnchorHref);
-            format.clearForeground();
-            format.setProperty(Section, address.mid(8).toInt() + 1);
-            runs.append({fragment.position(), fragment.position() + fragment.length(), format});
-        }
-    }
-    QTextCursor at(&document);
-    for (const Run &run : runs) {
-        at.setPosition(run.start);
-        at.setPosition(run.end, QTextCursor::KeepAnchor);
-        at.setCharFormat(run.format);
-    }
-}
-
-void RichText::styleCode() {
-    // Html::tidy gives inline code a background colour, which is how it is recognised here. The colour is
-    // then taken off: the background is drawn in updatePaintNode, with rounded corners.
-    const QColor marker(Theme::shared().codeBlock.name());
-    struct Run { int start; int end; };
-    QList<Run> runs;
-    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
-        bool joined = false;
-        for (auto it = block.begin(); !it.atEnd(); ++it) {
-            const QTextFragment fragment = it.fragment();
-            const QBrush background = fragment.charFormat().background();
-            const bool code = background.style() != Qt::NoBrush && background.color() == marker;
-            if (code && joined) runs.last().end = fragment.position() + fragment.length();
-            else if (code) runs.append({fragment.position(), fragment.position() + fragment.length()});
-            joined = code;
-        }
-    }
-    QFont narrow = document.defaultFont();
-    narrow.setPixelSize(12);
-    QTextCursor at(&document);
-    // From the end, so that what is added doesn't move the runs still to come.
-    for (auto run = runs.crbegin(); run != runs.crend(); ++run) {
-        at.setPosition(run->start);
-        at.setPosition(run->end, QTextCursor::KeepAnchor);
-        QTextCharFormat mark;
-        mark.setProperty(InlineCode, true);
-        mark.setBackground(Qt::NoBrush);
-        at.mergeCharFormat(mark);
-        // A narrow space either side is the padding. It can't break from the code, and isn't copied.
-        at.setPosition(run->start + 1);
-        QTextCharFormat space = at.charFormat();
-        space.setFont(narrow, QTextCharFormat::FontPropertiesSpecifiedOnly);
-        space.setFontFamilies(narrow.families());
-        space.setProperty(CodeSpace, true);
-        at.setPosition(run->end);
-        at.insertText(QString(QChar::Nbsp), space);
-        at.setPosition(run->start);
-        at.insertText(QString(QChar::Nbsp), space);
-    }
-}
-
-int RichText::detailsAt(const QPointF &point) const {
-    const int position = document.documentLayout()->hitTest(point, Qt::ExactHit);
-    if (position < 0) return -1;
-    const QTextBlock block = document.findBlock(position);
-    for (auto it = block.begin(); !it.atEnd(); ++it) {
-        const QTextFragment fragment = it.fragment();
-        if (fragment.contains(position)) return fragment.charFormat().intProperty(Section) - 1;
-    }
-    return -1;
-}
-
-void RichText::styleTables() {
-    const Theme &theme = Theme::shared();
-    eachTable(document.rootFrame(), [&](QTextTable *table) {
-        QTextTableFormat format = table->format();
-        // Room above and below. A heading's own margin isn't kept in front of a table, so it is given here.
-        // Nor is a list's.
-        const QTextBlock before = document.findBlock(table->firstPosition() - 1);
-        const int level = before.blockFormat().headingLevel();
-        format.setTopMargin(level == 0 ? (before.textList() ? 12 : 0) : level <= 2 ? 18 : 12);
-        format.setBottomMargin(14);
-        if (isCodeBlock(table)) {
-            table->setFormat(format);
-            // The code ends with an empty paragraph of its own, which would show as a blank last line.
-            QTextCursor end = table->cellAt(0, 0).lastCursorPosition();
-            if (end.block().text().isEmpty() && end.position() > table->cellAt(0, 0).firstPosition()) end.deletePreviousChar();
-            return;
-        }
-        format.setBorderCollapse(true);
-        format.setBorder(1);
-        format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
-        format.setBorderBrush(theme.border);
-        format.setCellPadding(0);
-        format.setCellSpacing(0);
-        table->setFormat(format);
-        for (int row = 0; row < table->rows(); ++row) {
-            for (int column = 0; column < table->columns(); ++column) {
-                QTextTableCell cell = table->cellAt(row, column);
-                QTextTableCellFormat look = cell.format().toTableCellFormat();
-                look.setLeftPadding(CellPaddingX);
-                look.setRightPadding(CellPaddingX);
-                look.setTopPadding(CellPaddingY);
-                look.setBottomPadding(CellPaddingY);
-                look.setBorder(1);
-                look.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
-                look.setBorderBrush(theme.border);
-                cell.setFormat(look);
-            }
-        }
-    });
-}
-
-void RichText::sizePictures() {
-    struct Use { int position; int length; QTextImageFormat format; };
-    QList<Use> uses;
-    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
-        for (auto it = block.begin(); !it.atEnd(); ++it) {
-            const QTextFragment fragment = it.fragment();
-            if (fragment.charFormat().isImageFormat()) uses.append({fragment.position(), fragment.length(), fragment.charFormat().toImageFormat()});
-        }
-    }
-    const qreal ratio = window() ? window()->effectiveDevicePixelRatio() : 1;
-    QHash<QUrl, int> drawn;
-    for (Use &use : uses) {
-        const QUrl url(use.format.name());
-        const QImage image = pictures.value(url);
-        if (!use.format.hasProperty(AskedWidth)) use.format.setProperty(AskedWidth, use.format.width());
-        const qreal asked = use.format.doubleProperty(AskedWidth);
-        QTextCursor at(&document);
-        at.setPosition(use.position);
-        // The room a picture has: the width of the text, less what it is indented by. In a table the
-        // columns share the width, as they end up doing in a browser when every cell holds a picture.
-        qreal room = width();
-        if (const QTextTable *table = at.currentTable(); table && !isCodeBlock(table)) {
-            room = std::floor((room - 1) / table->columns()) - 2 * CellPaddingX - 1;
-        } else {
-            if (const QTextList *list = at.currentList()) room -= list->format().indent() * document.indentWidth();
-            room -= at.blockFormat().leftMargin() + at.blockFormat().indent() * document.indentWidth();
-        }
-        room = qMax(room, 16.0);
-        at.setPosition(use.position + use.length, QTextCursor::KeepAnchor);
-        if (image.isNull()) {
-            // Not here yet: the space asked for, if any was, so less moves when it arrives.
-            if (asked > 0) use.format.setWidth(qMin(asked, room));
-        } else {
-            const qreal wide = qMin(asked > 0 ? asked : qreal(image.width()), room);
-            use.format.setWidth(wide);
-            use.format.setHeight(std::round(wide * image.height() / image.width()));
-            drawn[url] = qMax(drawn.value(url), int(std::ceil(wide * ratio)));
-        }
-        at.setCharFormat(use.format);
-    }
-    // Scaled down smoothly here; left to the renderer, a large screenshot drawn small comes out jagged.
-    for (auto it = drawn.constBegin(); it != drawn.constEnd(); ++it) {
-        const QImage image = pictures.value(it.key());
-        document.addResource(QTextDocument::ImageResource, it.key(),
-                             image.width() > it.value() ? image.scaledToWidth(it.value(), Qt::SmoothTransformation) : image);
-    }
-}
-
 void RichText::layOut() {
-    if (width() <= 0) return;
-    sizePictures();
-    document.setTextWidth(width());
-    setImplicitHeight(std::ceil(document.size().height()));
-    update();
+    if (!page || width() <= 0) return;
+    page->document->render(float(width()));
+    setImplicitHeight(std::ceil(float(page->document->height())));
+    repaintAll();
+    checkVisible();
 }
 
 void RichText::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) {
     QQuickItem::geometryChange(newGeometry, oldGeometry);
     if (newGeometry.width() != oldGeometry.width()) layOut();
+    else checkVisible();
 }
 
-QSGNode *RichText::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
-    // Always from scratch: see the note on the class.
-    delete old;
-    if (document.isEmpty() || width() <= 0) return nullptr;
-    const Theme &theme = Theme::shared();
-    auto *root = new Drawing;
-    // A line under each main heading, as GitHub draws, except one that opens the text.
-    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
-        const int level = block.blockFormat().headingLevel();
-        if (level < 1 || level > 2 || block == document.begin()) continue;
-        const QRectF box = document.documentLayout()->blockBoundingRect(block);
-        QSGRectangleNode *rule = window()->createRectangleNode();
-        rule->setRect(QRectF(box.left(), std::round(box.bottom() + 6), box.width(), 1));
-        rule->setColor(theme.border);
-        root->appendChildNode(rule);
+void RichText::itemChange(ItemChange change, const ItemChangeData &data) {
+    QQuickItem::itemChange(change, data);
+    if (change == ItemSceneChange || change == ItemParentHasChanged || change == ItemVisibleHasChanged) watch();
+    if (change == ItemDevicePixelRatioHasChanged) repaintAll();
+}
+
+void RichText::componentComplete() {
+    QQuickItem::componentComplete();
+    watch();
+}
+
+// MARK: Painting only what is in view
+
+void RichText::watch() {
+    for (const QMetaObject::Connection &connection : std::as_const(watching)) disconnect(connection);
+    watching.clear();
+    viewport = nullptr;
+    // Anything between here and the scrolling area can move this without it being told, so all are followed.
+    for (QQuickItem *item = this; item; item = item->parentItem()) {
+        if (item->inherits("QQuickFlickable")) {
+            viewport = item;
+            watching << connect(item, &QQuickItem::widthChanged, this, &RichText::checkVisible)
+                     << connect(item, &QQuickItem::heightChanged, this, &RichText::checkVisible);
+            break;
+        }
+        watching << connect(item, &QQuickItem::xChanged, this, &RichText::checkVisible)
+                 << connect(item, &QQuickItem::yChanged, this, &RichText::checkVisible);
     }
-    // Every other row of a table is shaded: the row under the headings plain, the next shaded, and so on.
-    // Drawn here because a cell's own background only reaches as far as its text.
-    QColor shade = theme.codeBlock;
-    shade.setAlphaF(shade.alphaF() * 0.5);
-    Rounded blocks(window(), root, theme.codeBlock, 6), spans(window(), root, theme.codeBlock, 4);
-    const auto boxOf = [&](const QTextCursor &at) { return document.documentLayout()->blockBoundingRect(at.block()); };
-    eachTable(document.rootFrame(), [&](QTextTable *table) {
-        if (isCodeBlock(table)) {
-            // The panel behind a block of code.
-            const QTextTableCell cell = table->cellAt(0, 0);
-            const QRectF first = boxOf(cell.firstCursorPosition()), last = boxOf(cell.lastCursorPosition());
-            blocks.add(QRectF(first.left(), first.top(), first.width(), last.bottom() - first.top()).adjusted(-CodePadding, -CodePadding, CodePadding, CodePadding));
-            return;
-        }
-        // The layout doesn't say where a cell is, but the text in it is as wide as the cell less its padding.
-        const qreal left = boxOf(table->cellAt(0, 0).firstCursorPosition()).left() - CellPaddingX;
-        const qreal right = boxOf(table->cellAt(0, table->columns() - 1).firstCursorPosition()).right() + CellPaddingX;
-        for (int row = 2; row < table->rows(); row += 2) {
-            qreal top = std::numeric_limits<qreal>::max(), bottom = 0;
-            for (int column = 0; column < table->columns(); ++column) {
-                const QTextTableCell cell = table->cellAt(row, column);
-                if (cell.row() != row || cell.rowSpan() > 1) continue;
-                top = qMin(top, boxOf(cell.firstCursorPosition()).top() - CellPaddingY);
-                bottom = qMax(bottom, boxOf(cell.lastCursorPosition()).bottom() + CellPaddingY);
-            }
-            if (bottom <= top) continue;
-            QSGRectangleNode *band = window()->createRectangleNode();
-            band->setRect(QRectF(left, top, right - left, bottom - top));
-            band->setColor(shade);
-            root->appendChildNode(band);
-        }
-    });
-    // The background of inline code, a piece for each line it runs over.
-    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
-        const QTextLayout *layout = block.layout();
-        QList<QPair<int, int>> runs;
-        for (auto it = block.begin(); !it.atEnd(); ++it) {
-            const QTextFragment fragment = it.fragment();
-            if (!fragment.charFormat().boolProperty(InlineCode)) continue;
-            const int start = fragment.position() - block.position(), end = start + fragment.length();
-            if (!runs.isEmpty() && runs.last().second == start) runs.last().second = end; else runs.append({start, end});
-        }
-        if (runs.isEmpty()) continue;
-        // Lines are placed from the layout's own position. In a list they start some way in from it, so
-        // the corner of the block's bounding box is not the same place.
-        const QPointF origin = layout->position();
-        const qreal tall = size + 6;
-        for (const auto &[start, end] : runs) {
-            for (int index = 0; index < layout->lineCount(); ++index) {
-                const QTextLine line = layout->lineAt(index);
-                const int from = qMax(start, line.textStart()), to = qMin(end, line.textStart() + line.textLength());
-                if (from >= to) continue;
-                const qreal left = line.cursorToX(from), right = line.cursorToX(to);
-                spans.add(QRectF(origin.x() + qMin(left, right), origin.y() + line.y() + (line.height() - tall) / 2, qAbs(right - left), tall));
-            }
-        }
+    checkVisible();
+}
+
+void RichText::checkVisible() {
+    const int count = int(std::ceil(height() / StripHeight));
+    int first = 0, last = count - 1;
+    if (viewport) {
+        const QRectF seen = mapRectFromItem(viewport, QRectF(0, 0, viewport->width(), viewport->height()));
+        first = qMax(0, int(std::floor((seen.top() - Margin) / StripHeight)));
+        last = qMin(count - 1, int(std::floor((seen.bottom() + Margin) / StripHeight)));
     }
-    QSGTextNode *node = window()->createTextNode();
-    node->setColor(theme.text);
-    node->setLinkColor(theme.accent);
-    node->setSelectionColor(theme.textSelection);
-    node->setSelectionTextColor(theme.text);
-    node->setRenderType(QSGTextNode::NativeRendering);
-    const bool selected = anchor != cursor;
-    node->addTextDocument(QPointF(0, 0), &document, selected ? qMin(anchor, cursor) : -1, selected ? qMax(anchor, cursor) : -1);
-    root->appendChildNode(node);
-    return root;
-}
-
-// MARK: Pictures
-
-QVariant RichText::Document::loadResource(int type, const QUrl &name) {
-    if (type == QTextDocument::ImageResource) return owner->picture(name);
-    return QTextDocument::loadResource(type, name);
-}
-
-QVariant RichText::picture(const QUrl &url) {
-    const auto known = pictures.constFind(url);
-    if (known != pictures.constEnd()) return known->isNull() ? QVariant() : QVariant(*known);
-    if (const QImage *kept = fetched().object(pictureKey(url))) {
-        pictures.insert(url, *kept);
-        return *kept;
-    }
-    pictures.insert(url, QImage());
-    if (url.scheme() == QLatin1String("https") || url.scheme() == QLatin1String("http")) fetch(url);
-    return {};
-}
-
-void RichText::fetch(const QUrl &url) {
-    QNetworkRequest request(url);
-    request.setRawHeader("User-Agent", "Reviewnicorn");
-    request.setTransferTimeout(30'000);
-    QNetworkReply *reply = network().get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, url] {
-        reply->deleteLater();
-        QImage image;
-        if (reply->error() != QNetworkReply::NoError || !image.loadFromData(reply->readAll())) return;
-        pictures.insert(url, image);
-        fetched().insert(pictureKey(url), new QImage(image), qMax(1, int(image.sizeInBytes() / 1024)));
-        layOut();
-    });
-}
-
-// MARK: Selecting, copying and following links
-
-int RichText::positionAt(const QPointF &point) const {
-    return document.documentLayout()->hitTest(point, Qt::FuzzyHit);
-}
-
-void RichText::setHoveredLink(const QString &address) {
-    if (address == link) return;
-    link = address;
-    setCursor(link.isEmpty() ? Qt::IBeamCursor : Qt::PointingHandCursor);
-    emit hoveredLinkChanged();
-}
-
-void RichText::select(int from, int to) {
-    if (from == anchor && to == cursor) return;
-    anchor = from;
-    cursor = to;
+    if (first == firstStrip && last == lastStrip) return;
+    firstStrip = first;
+    lastStrip = last;
     update();
 }
 
-QString RichText::selectedText() const {
-    if (anchor == cursor) return {};
-    const int from = qMin(anchor, cursor), to = qMax(anchor, cursor);
-    QString text;
-    for (QTextBlock block = document.findBlock(from); block.isValid() && block.position() < to; block = block.next()) {
-        if (block.position() > from) text += u'\n';
-        for (auto it = block.begin(); !it.atEnd(); ++it) {
-            const QTextFragment fragment = it.fragment();
-            // The spaces that pad inline code aren't part of what was written.
-            if (fragment.charFormat().boolProperty(CodeSpace)) continue;
-            const int start = qMax(from, fragment.position()), end = qMin(to, fragment.position() + fragment.length());
-            if (start < end) text += QStringView(fragment.text()).mid(start - fragment.position(), end - start);
-        }
-    }
-    // Line breaks come out as separator characters, and pictures as placeholders.
-    return text.replace(QChar::LineSeparator, u'\n').remove(QChar::ObjectReplacementCharacter);
+void RichText::repaint(const QRectF &area) {
+    for (int index = qMax(0, int(std::floor(area.top() / StripHeight))); index <= int(std::floor(area.bottom() / StripHeight)); ++index) stale.insert(index);
+    update();
 }
 
-void RichText::mousePressEvent(QMouseEvent *event) {
-    forceActiveFocus(Qt::MouseFocusReason);
-    pressedLink = document.documentLayout()->anchorAt(event->position());
-    pressedDetails = detailsAt(event->position());
-    const int position = positionAt(event->position());
-    if (position < 0) {
-        event->ignore();
+void RichText::repaintAll() {
+    allStale = true;
+    update();
+}
+
+QImage RichText::strip(int index, qreal ratio) const {
+    const QSize pixels(qMax(1, int(std::ceil(width() * ratio))), int(std::ceil(StripHeight * ratio)));
+    QImage image(pixels, QImage::Format_ARGB32_Premultiplied);
+    image.setDevicePixelRatio(ratio);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::TextAntialiasing);
+    painter.translate(0, -index * StripHeight);
+    const litehtml::position clip(0, index * StripHeight, float(width()), StripHeight);
+    page->document->draw(reinterpret_cast<litehtml::uint_ptr>(&painter), 0, 0, &clip);
+    return image;
+}
+
+namespace {
+/// The strips on screen, by number, so that scrolling and selecting only make the ones that changed.
+struct Strips : QSGNode {
+    QHash<int, QSGImageNode *> shown;
+    qreal ratio = 0;
+    qreal width = 0;
+};
+} // namespace
+
+QSGNode *RichText::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
+    auto *strips = static_cast<Strips *>(old);
+    if (!page || width() <= 0 || height() <= 0) {
+        delete strips;
+        return nullptr;
+    }
+    if (!strips) strips = new Strips;
+    const qreal ratio = window()->effectiveDevicePixelRatio();
+    if (ratio != strips->ratio || width() != strips->width) allStale = true;
+    strips->ratio = ratio;
+    strips->width = width();
+    for (auto it = strips->shown.begin(); it != strips->shown.end();) {
+        if (allStale || stale.contains(it.key()) || it.key() < firstStrip || it.key() > lastStrip) {
+            delete it.value();
+            it = strips->shown.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    allStale = false;
+    stale.clear();
+    for (int index = firstStrip; index <= lastStrip; ++index) {
+        if (strips->shown.contains(index)) continue;
+        const QImage image = strip(index, ratio);
+        QSGImageNode *node = window()->createImageNode();
+        node->setTexture(window()->createTextureFromImage(image, QQuickWindow::TextureHasAlphaChannel));
+        node->setOwnsTexture(true);
+        node->setFiltering(QSGTexture::Nearest);
+        node->setRect(0, index * StripHeight, image.width() / ratio, image.height() / ratio);
+        strips->appendChildNode(node);
+        strips->shown.insert(index, node);
+    }
+    return strips;
+}
+
+// MARK: Selecting, copying, links and folding
+
+void RichText::follow(const QString &address, const QString &image) {
+    if (!address.startsWith(QLatin1String("details:"))) {
+        emit linkActivated(address, image);
         return;
     }
-    selecting = true;
-    if (event->modifiers() & Qt::ShiftModifier) select(anchor, position); else select(position, position);
+    const int section = address.mid(8).toInt();
+    if (!toggled.remove(section)) toggled.insert(section);
+    rebuild();
+}
+
+namespace {
+litehtml::mouse_modifiers modifiersOf(const QInputEvent *event) {
+    std::uint32_t held = litehtml::mouse_modifier_none;
+    if (event->modifiers() & Qt::ShiftModifier) held |= litehtml::mouse_modifier_shift;
+    if (event->modifiers() & Qt::ControlModifier) held |= litehtml::mouse_modifier_ctrl;
+    return static_cast<litehtml::mouse_modifiers>(held);
+}
+} // namespace
+
+void RichText::mousePressEvent(QMouseEvent *event) {
+    if (!page) return;
+    const QPointF at = event->position();
+    if (event->button() == Qt::RightButton) {
+        // A menu for the link or picture under the pointer; anywhere else the click is left for others.
+        page->document->on_mouse_over(float(at.x()), float(at.y()), float(at.x()), float(at.y()), litehtml::mouse_modifier_none,
+                                      [this](const litehtml::position &box) { repaint(rectOf(box)); });
+        QString link, image;
+        for (auto element = std::const_pointer_cast<litehtml::element>(page->document->get_over_element()); element; element = element->parent()) {
+            if (qstrcmp(element->get_tagName(), "img") == 0 && image.isEmpty()) image = QString::fromUtf8(element->get_attr("src", ""));
+            if (qstrcmp(element->get_tagName(), "a") != 0 || !element->get_attr("href")) continue;
+            link = QString::fromUtf8(element->get_attr("href"));
+            if (image.isEmpty()) image = pictureFor(link, element);
+            break;
+        }
+        if ((link.isEmpty() && image.isEmpty()) || link.startsWith(QLatin1String("details:"))) {
+            event->ignore();
+            return;
+        }
+        emit linkMenuRequested(link, image, at.x(), at.y());
+        event->accept();
+        return;
+    }
+    forceActiveFocus(Qt::MouseFocusReason);
+    page->document->on_lbutton_down(float(at.x()), float(at.y()), float(at.x()), float(at.y()), modifiersOf(event),
+                                    [this](const litehtml::position &box) { repaint(rectOf(box)); });
     event->accept();
 }
 
 void RichText::mouseMoveEvent(QMouseEvent *event) {
-    if (!selecting) return;
-    const int position = positionAt(event->position());
-    if (position >= 0) select(anchor, position);
+    if (!page || !(event->buttons() & Qt::LeftButton)) return;
+    const QPointF at = event->position();
+    page->document->on_mouse_over(float(at.x()), float(at.y()), float(at.x()), float(at.y()), modifiersOf(event),
+                                  [this](const litehtml::position &box) { repaint(rectOf(box)); });
 }
 
 void RichText::mouseReleaseEvent(QMouseEvent *event) {
-    selecting = false;
-    // A click on a link that didn't turn into a selection follows it.
-    if (anchor == cursor && !pressedLink.isEmpty() && document.documentLayout()->anchorAt(event->position()) == pressedLink) {
-        emit linkActivated(pressedLink);
-    }
-    pressedLink.clear();
-    // A click on a folding section's summary line opens or closes it.
-    const int section = pressedDetails;
-    pressedDetails = -1;
-    if (anchor == cursor && section >= 0 && detailsAt(event->position()) == section) {
-        if (!toggled.remove(section)) toggled.insert(section);
-        rebuild();
-    }
+    if (!page || event->button() != Qt::LeftButton) return;
+    const QPointF at = event->position();
+    page->document->on_lbutton_up(float(at.x()), float(at.y()), float(at.x()), float(at.y()), modifiersOf(event),
+                                  [this](const litehtml::position &box) { repaint(rectOf(box)); });
 }
 
 void RichText::mouseDoubleClickEvent(QMouseEvent *event) {
-    const int position = positionAt(event->position());
-    if (position < 0) return;
-    QTextCursor word(&document);
-    word.setPosition(position);
-    word.select(QTextCursor::WordUnderCursor);
-    select(word.selectionStart(), word.selectionEnd());
-    selecting = false;
+    if (!page || event->button() != Qt::LeftButton) return;
+    const QPointF at = event->position();
+    page->document->on_lbutton_double_click(float(at.x()), float(at.y()), float(at.x()), float(at.y()), modifiersOf(event),
+                                            [this](const litehtml::position &box) { repaint(rectOf(box)); });
     event->accept();
 }
 
 void RichText::hoverMoveEvent(QHoverEvent *event) {
-    setHoveredLink(document.documentLayout()->anchorAt(event->position()));
-    setCursor(!link.isEmpty() || detailsAt(event->position()) >= 0 ? Qt::PointingHandCursor : Qt::IBeamCursor);
+    if (!page) return;
+    const QPointF at = event->position();
+    page->document->on_mouse_over(float(at.x()), float(at.y()), float(at.x()), float(at.y()), litehtml::mouse_modifier_none,
+                                  [this](const litehtml::position &box) { repaint(rectOf(box)); });
 }
 
-void RichText::hoverLeaveEvent(QHoverEvent *) { setHoveredLink({}); }
+void RichText::hoverLeaveEvent(QHoverEvent *) {
+    if (page) page->document->on_mouse_leave([this](const litehtml::position &box) { repaint(rectOf(box)); });
+}
 
 void RichText::keyPressEvent(QKeyEvent *event) {
-    if (event->matches(QKeySequence::Copy) && anchor != cursor) {
-        QGuiApplication::clipboard()->setText(selectedText());
-    } else if (event->matches(QKeySequence::SelectAll)) {
-        select(0, qMax(0, document.characterCount() - 1));
+    const QString selected = page ? QString::fromStdString(page->document->get_selection()) : QString();
+    if (event->matches(QKeySequence::Copy) && !selected.isEmpty()) {
+        QGuiApplication::clipboard()->setText(selected);
+    } else if (event->matches(QKeySequence::SelectAll) && page) {
+        page->document->select_all_text([this](const litehtml::position &box) { repaint(rectOf(box)); });
     } else {
         QQuickItem::keyPressEvent(event);
         return;
@@ -567,6 +676,6 @@ void RichText::keyPressEvent(QKeyEvent *event) {
 
 void RichText::focusOutEvent(QFocusEvent *event) {
     // One selection at a time across the page: clicking into another comment lets go of this one's.
-    select(0, 0);
+    if (page) page->document->clear_selection([this](const litehtml::position &box) { repaint(rectOf(box)); });
     QQuickItem::focusOutEvent(event);
 }

@@ -54,6 +54,8 @@ public:
     bool canGoForward() const { return historyAt + 1 < history.size(); }
 
     Q_INVOKABLE void open(QString id);
+    /// Whether a web address is a pull request's, which `open` can show here instead of in the browser.
+    Q_INVOKABLE bool isPullRequestLink(QString link) const { return link.startsWith(QLatin1String("http")) && PRRef::parse(link).has_value(); }
     /// Back and forward through the tabs of pull requests that have been looked at, like a browser's
     /// history: switching tab or pull request adds a step, and so does opening a file in the whole-file
     /// view. Closing that view is a step back, not a new step.

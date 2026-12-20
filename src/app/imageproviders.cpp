@@ -1,5 +1,7 @@
 #include "imageproviders.h"
 
+#include "richtext.h"
+
 #include <QCoreApplication>
 #include <QFile>
 #include <QHash>
@@ -104,4 +106,12 @@ private:
 QQuickImageResponse *AvatarProvider::requestImageResponse(const QString &id, const QSize &requestedSize) {
     const int side = requestedSize.width() > 0 ? requestedSize.width() : 64;
     return new AvatarResponse(QUrl::fromPercentEncoding(id.toLatin1()), side);
+}
+
+// MARK: Pictures from descriptions and comments
+
+QImage PictureProvider::requestImage(const QString &id, QSize *size, const QSize &) {
+    const QImage image = RichText::fetchedPicture(QUrl(QUrl::fromPercentEncoding(id.toUtf8())));
+    if (size) *size = image.size();
+    return image;
 }

@@ -31,11 +31,6 @@ class Helpers : public QObject {
 public:
     using QObject::QObject;
 
-    /// GitHub's rendered HTML, adjusted for display in a text item.
-    Q_INVOKABLE QString html(const QString &source) const {
-        const Theme &theme = Theme::shared();
-        return Html::tidy(source, theme.accent.name(), theme.codeBlock.name(), theme.secondary.name());
-    }
     Q_INVOKABLE QString relativeTime(double milliseconds) const {
         return ::relativeTime(QDateTime::fromMSecsSinceEpoch(qint64(milliseconds), QTimeZone::UTC));
     }
@@ -162,6 +157,7 @@ int main(int argc, char *argv[]) {
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("icon"), new IconProvider);
     engine.addImageProvider(QStringLiteral("avatar"), new AvatarProvider);
+    engine.addImageProvider(QStringLiteral("picture"), new PictureProvider);
 
     // Dev aid: with REVIEWNICORN_QML_DIR=<the qml folder> the interface is read from those files, not from the
     // copies built into the program, and is loaded again whenever one of them is saved. The app's state lives

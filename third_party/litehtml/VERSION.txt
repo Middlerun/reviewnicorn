@@ -1,0 +1,5 @@
+litehtml, from https://github.com/litehtml/litehtml
+commit 97a0c1ba2361b57c45b1017c202e16af0e179776 (2026-12-21)
+
+Copied without its tests, documentation and containers. To update, replace CMakeLists.txt, cmake/, src/ and include/
+with those of a newer commit and change the commit above.

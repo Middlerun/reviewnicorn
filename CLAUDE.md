@@ -30,8 +30,11 @@ they differ (see DiffView::updatePaintNode).
 - `GitHub::shared()` fetches and keeps read-only answers on disk; `GitHub::cached()` answers only from there.
   A new read goes through `send()` like the rest and is cached for free. `PRStore::show()` runs once on
   each: anything that acts on a pull request (starting the AI, the merge box) must check `stale` first.
-- GitHub's HTML is shown with `RichText` (`src/app/richtext.cpp`, wrapped by `HtmlText.qml`), not Qt Quick's
-  TextEdit, which loses and doubles text around tables when something is selected.
+- GitHub's HTML is shown with `RichText` (`src/app/richtext.cpp`, wrapped by `HtmlText.qml`): litehtml
+  (`third_party/litehtml`, a pinned copy) lays it out under GitHub's stylesheet
+  (`resources/github-markdown-*.css`). A styling problem is fixed in the short block of CSS overrides in
+  `gitHubStyles()`, not by drawing things by hand. `<details>` folding is done on the HTML beforehand
+  (`Html::fold`). Don't copy from Qt's `qlitehtml`: it is GPL.
 - Changes the reader makes (resolve, reply, comment, edit, delete, react) are drawn before GitHub answers:
   `PRStore::change()` with one of the `apply…` helpers, then the request, then a reload or a revert.
   `REVIEWNICORN_MOCK_DELAY=1500` with the demo shows the in-between state.

@@ -66,7 +66,8 @@ macOS path, but neither the macOS nor the Windows build has been tried.
     qml            The interface
     icons          Lucide icons (ISC licence, see icons/LICENSE)
     docs           The screenshot above
-    resources      The app icon: AppIcon.svg and the AppIcon.png the app is built with
+    resources      The app icon: AppIcon.svg and the AppIcon.png the app is built with; GitHub's Markdown stylesheets (MIT, see github-markdown-css.LICENSE)
+    third_party    litehtml, the HTML layout engine (BSD, a pinned copy: see VERSION.txt there)
     scripts        make-icon.py draws the icon; make-fixture.py writes the made-up pull request
     tests          Tests of src/core
 
@@ -111,6 +112,7 @@ With no display, run under `xvfb-run`. Qt's messages go to the journal on some s
 
 ## Limitations
 
-- Descriptions and comments are drawn by Qt's rich-text engine, not a web view. Headings, lists, tables,
-  code, links, images and folding `<details>` sections come out right; video and unusual inline HTML are simplified.
+- Descriptions and comments are laid out by litehtml under GitHub's own Markdown stylesheet, not by a
+  web view. Video, embedded SVG and anything that needs JavaScript don't show; long lines of code wrap
+  instead of scrolling sideways.
 - Dragging a text selection past the edge of the window doesn't scroll the list.

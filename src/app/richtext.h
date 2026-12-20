@@ -1,44 +1,49 @@
 #pragma once
 
-#include <QHash>
 #include <QImage>
+#include <QPointer>
 #include <QQuickItem>
 #include <QSet>
-#include <QTextDocument>
-#include <QUrl>
+
+#include <memory>
 
 /// GitHub-rendered HTML (descriptions, comments) as text that can be selected and copied, with links
-/// that can be clicked.
+/// that can be clicked and `<details>` sections that fold.
 ///
-/// It draws the whole document afresh whenever anything about it changes, selection included. Qt Quick's
-/// own TextEdit redraws only the parts it thinks a selection touched, and gets that wrong around tables:
-/// text above the first table vanished and text beside a selection was drawn twice, which looked bold.
+/// The HTML is laid out by litehtml (third_party/litehtml) under GitHub's own Markdown stylesheet
+/// (resources/github-markdown-*.css), so it looks as it does on GitHub without each style being
+/// imitated here. It is painted in strips, and only the strips in or near view are painted and kept:
+/// a long description costs no more than the part of it on screen.
 class RichText : public QQuickItem {
     Q_OBJECT
-    /// The HTML as GitHub gave it. It is adjusted for display here (see Html::tidy).
+    /// The HTML as GitHub gave it.
     Q_PROPERTY(QString html READ html WRITE setHtml NOTIFY htmlChanged)
     Q_PROPERTY(int pixelSize READ pixelSize WRITE setPixelSize NOTIFY pixelSizeChanged)
-    /// The address of the link under the pointer, or empty.
-    Q_PROPERTY(QString hoveredLink READ hoveredLink NOTIFY hoveredLinkChanged)
 
 public:
     explicit RichText(QQuickItem *parent = nullptr);
+    ~RichText() override;
 
     QString html() const { return source; }
     void setHtml(const QString &html);
     int pixelSize() const { return size; }
+    /// A picture some text has already fetched, by address; empty if there is none. Safe from any thread.
+    static QImage fetchedPicture(const QUrl &url);
     void setPixelSize(int pixels);
-    QString hoveredLink() const { return link; }
 
 signals:
     void htmlChanged();
     void pixelSizeChanged();
-    void hoveredLinkChanged();
-    void linkActivated(const QString &link);
+    /// A link was clicked. `image` is the address of the picture it shows or leads to, if it is one.
+    void linkActivated(QString link, QString image);
+    /// A link or picture was right-clicked, at this point in the item.
+    void linkMenuRequested(QString link, QString image, qreal x, qreal y);
 
 protected:
     QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override;
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
+    void itemChange(ItemChange change, const ItemChangeData &data) override;
+    void componentComplete() override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
@@ -48,51 +53,37 @@ protected:
     void keyPressEvent(QKeyEvent *event) override;
     void focusOutEvent(QFocusEvent *event) override;
 
+private slots:
+    /// Works out which strips are in or near view, and has them painted if that has changed.
+    void checkVisible();
+
 private:
-    /// A document that asks this item for the pictures it shows.
-    class Document : public QTextDocument {
-    public:
-        explicit Document(RichText *owner) : owner(owner) {}
-
-    protected:
-        QVariant loadResource(int type, const QUrl &name) override;
-
-    private:
-        RichText *owner;
-    };
+    class Page;
+    friend class Page;
 
     void rebuild();
     void layOut();
-    int positionAt(const QPointF &point) const;
-    void setHoveredLink(const QString &link);
-    void select(int from, int to);
-    QString selectedText() const;
-    /// A picture the document wants: from memory if it has arrived, otherwise fetched, and empty for now.
-    QVariant picture(const QUrl &url);
-    void fetch(const QUrl &url);
-    /// Marks inline code and gives it a little room either side; its rounded background is drawn in updatePaintNode.
-    void styleCode();
-    /// Turns the summary lines of folding sections from links into plain text that knows its section.
-    void styleSummaries();
-    /// The folding section whose summary line is at this point, or -1.
-    int detailsAt(const QPointF &point) const;
-    /// Gives tables GitHub's look: single hairlines, roomy cells, every other row shaded.
-    void styleTables();
-    /// Gives every picture its size: its own, or less when there isn't the room.
-    void sizePictures();
+    /// Marks the strips touching this area, or all of them, as needing to be painted again.
+    void repaint(const QRectF &area);
+    void repaintAll();
+    /// Follows the scrolling area this is in, and everything between, so checkVisible runs when any of them moves.
+    void watch();
+    /// A link was clicked: a folding section's summary line opens or closes it, anything else is passed on.
+    void follow(const QString &address, const QString &image);
+    QImage strip(int index, qreal ratio) const;
 
     QString source;
     int size = 13;
-    Document document{this};
-    QString link;
-    /// The selection runs from where the mouse went down to where it is now; equal when nothing is selected.
-    int anchor = 0;
-    int cursor = 0;
-    bool selecting = false;
-    QString pressedLink;
-    int pressedDetails = -1;
+    /// The laid-out HTML and what litehtml needs to draw it.
+    std::unique_ptr<Page> page;
     /// The folding sections the reader has opened or closed, by their number from the top.
     QSet<int> toggled;
-    /// Pictures as they arrived, by address. An empty one failed, or is still on its way.
-    QHash<QUrl, QImage> pictures;
+    /// The scrolling area this is in, if any, and the connections that follow it.
+    QPointer<QQuickItem> viewport;
+    QList<QMetaObject::Connection> watching;
+    /// The strips in or near view, first and last; and those of them to paint again.
+    int firstStrip = 0;
+    int lastStrip = -1;
+    QSet<int> stale;
+    bool allStale = true;
 };

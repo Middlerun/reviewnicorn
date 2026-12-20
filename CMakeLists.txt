@@ -66,6 +66,8 @@ qt_add_qml_module(reviewnicorn
     RESOURCES
         ${ICON_FILES}
         resources/AppIcon.png
+        resources/github-markdown-light.css
+        resources/github-markdown-dark.css
 )
 
 set_target_properties(reviewnicorn PROPERTIES
@@ -79,7 +81,10 @@ set_target_properties(reviewnicorn PROPERTIES
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
 )
 target_include_directories(reviewnicorn PRIVATE src/app)
-target_link_libraries(reviewnicorn PRIVATE rncore Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg)
+# litehtml lays out GitHub's HTML (src/app/richtext.cpp). A pinned copy: see third_party/litehtml/VERSION.txt.
+set(LITEHTML_ENABLE_LINT OFF CACHE BOOL "" FORCE)
+add_subdirectory(third_party/litehtml EXCLUDE_FROM_ALL)
+target_link_libraries(reviewnicorn PRIVATE rncore litehtml Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg)
 endif()
 
 enable_testing()

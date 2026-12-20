@@ -88,4 +88,47 @@ ApplicationWindow {
     }
 
     SettingsDialog { id: settings }
+
+    // Links in descriptions and comments (HtmlText). A picture opens in the lightbox and a pull request
+    // opens here; anything else goes to the browser, as everything can from the right-click menu.
+    function followLink(link, image) {
+        if (image) lightbox.show(image, link)
+        else if (App.isPullRequestLink(link)) App.open(link)
+        else Helpers.openUrl(link)
+    }
+    function showLinkMenu(item, link, image, x, y) {
+        linkMenu.link = link
+        linkMenu.image = image
+        linkMenu.popup(item, x, y)
+    }
+    Lightbox {
+        id: lightbox
+        onMenuRequested: (x, y) => window.showLinkMenu(lightbox.contentItem, lightbox.link, lightbox.image, x, y)
+    }
+    AppMenu {
+        id: linkMenu
+        property string link
+        property string image
+        readonly property bool pullRequest: !image && App.isPullRequestLink(link)
+        AppMenuItem {
+            text: "Open picture"
+            visible: linkMenu.image !== "" && !lightbox.opened
+            height: visible ? implicitHeight : 0
+            onTriggered: lightbox.show(linkMenu.image, linkMenu.link)
+        }
+        AppMenuItem {
+            text: "Open in Reviewnicorn"
+            visible: linkMenu.pullRequest
+            height: visible ? implicitHeight : 0
+            onTriggered: App.open(linkMenu.link)
+        }
+        AppMenuItem {
+            text: "Open in browser"
+            onTriggered: Helpers.openUrl(linkMenu.link || linkMenu.image)
+        }
+        AppMenuItem {
+            text: "Copy link"
+            onTriggered: Helpers.copy(linkMenu.link || linkMenu.image)
+        }
+    }
 }
