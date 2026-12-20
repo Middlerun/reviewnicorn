@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Made by scripts/make-icon.py: change the numbers there, not here. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tile" gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="924">
+      <stop offset="0" stop-color="#5e3697"/>
+      <stop offset="1" stop-color="#2d1657"/>
+    </linearGradient>
+    <clipPath id="horn">
+      <polygon points="226 104 348 -34 272 138"/>
+    </clipPath>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)"/>
+  <g fill="none" stroke="#ffffff" stroke-width="46" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M262 372 L172 512 L262 652"/>
+    <path d="M762 372 L852 512 L762 652"/>
+  </g>
+  <g transform="translate(273.34 244.97) scale(1.16)">
+    <path fill="#ffffff" d="M96 400 C70 372 74 338 104 318 C66 296 68 258 100 238 C70 214 84 176 128 160 C112 132 140 112 180 112 L190 40 C214 60 228 84 232 108 C262 122 286 152 300 190 C318 232 352 262 368 300 C384 326 376 352 350 356 C330 360 310 354 296 340 C280 326 262 318 246 318 C236 340 240 374 250 400 Z"/>
+    <ellipse cx="273" cy="209" rx="11" ry="13" fill="#432374"/>
+    <ellipse cx="351.5" cy="325" rx="5.5" ry="7" fill="#432374"/>
+    <g clip-path="url(#horn)">
+      <g transform="translate(249 121) rotate(-57.433)">
+        <rect x="-12" y="-80" width="43.65" height="160" fill="#f55b56"/>
+        <rect x="18.65" y="-80" width="43.65" height="160" fill="#fda53b"/>
+        <rect x="49.31" y="-80" width="43.65" height="160" fill="#fedc50"/>
+        <rect x="79.96" y="-80" width="43.65" height="160" fill="#62ce79"/>
+        <rect x="110.61" y="-80" width="43.65" height="160" fill="#48a7f5"/>
+        <rect x="141.27" y="-80" width="43.65" height="160" fill="#af7cef"/>
+      </g>
+    </g>
+  </g>
+</svg>

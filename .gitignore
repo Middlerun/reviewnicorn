@@ -1,0 +1,17 @@
+# Build output (./dev builds into build/)
+build/
+build-*/
+
+# CMake and editor files that belong to one machine
+CMakeUserPresets.json
+CMakeLists.txt.user*
+compile_commands.json
+.qtcreator/
+.vscode/
+.idea/
+*.swp
+
+# Python and operating-system leftovers
+__pycache__/
+.DS_Store
+Thumbs.db

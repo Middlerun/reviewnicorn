@@ -1,0 +1,33 @@
+# Reviewnicorn
+
+A Qt 6 / C++20 / QML desktop app for reviewing GitHub pull requests. See README.md for the layout, how to build, and the
+environment variables for running against a fixture and taking window snapshots.
+
+## Building here
+
+`./dev build`, `./dev test`, `./dev` (run) and `./dev demo` (made-up pull request, no GitHub or Claude).
+The host has no Qt headers or CMake, so the script runs itself in the distrobox container
+`reviewnicorn-build`; other commands that need Qt go through `distrobox enter reviewnicorn-build -- ...`.
+`./dev` and `./dev demo` open a window on the user's screen: for checking the interface yourself, use a
+virtual display as below.
+
+To look at the interface, run under `xvfb-run` with `REVIEWNICORN_MOCK`, `REVIEWNICORN_DATA_DIR` and
+`REVIEWNICORN_SNAPSHOT` set (README.md), then read the PNG. `xdotool` in the container can click and
+scroll. Test with the default renderer (`LIBGL_ALWAYS_SOFTWARE=1`) as well as `QT_QUICK_BACKEND=software`:
+they differ (see DiffView::updatePaintNode).
+
+## Conventions
+
+- Coroutines (`src/core/task.h`): take parameters by value, never make a capturing lambda a coroutine, and
+  never `co_await` inside a `catch` block (keep the failure in a variable and handle it after).
+- C++ types reach QML through `main.cpp`, under the module `Reviewnicorn.Core`: singletons `App`, `Prefs`,
+  `Theme`, `Helpers`; the item `DiffView`. Every QML file imports it.
+- Lists that change go to QML as a `VariantListModel` (one role, `item`, a map with an `id`), so delegates
+  survive updates. A delegate that declares `required property var item` must not be a `Loader`, which has
+  an `item` of its own.
+- `font.pixelSize` takes whole numbers. `Tip` (tooltip) may be placed in a Row or Column.
+- Actions that wait on GitHub take a JavaScript callback as their last argument, called with whether it worked.
+- `GitHub::shared()` fetches and keeps read-only answers on disk; `GitHub::cached()` answers only from there.
+  A new read goes through `send()` like the rest and is cached for free. `PRStore::show()` runs once on
+  each: anything that acts on a pull request (starting the AI, the merge box) must check `stale` first.
+- The prompts given to Claude are in `src/core/prompts.cpp`; bump the matching `promptVersion` when changing one.

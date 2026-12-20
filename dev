@@ -1,0 +1,120 @@
+#!/bin/sh
+# The whole development loop, the same on Linux and macOS:
+#
+#   ./dev              build what changed, then run the app (anything after `./dev run` goes to the app)
+#   ./dev demo         the same, on a made-up pull request: no GitHub, no Claude, separate settings
+#   ./dev build        just build
+#   ./dev test         build and run the tests
+#   ./dev setup        install what building needs (Homebrew packages on macOS, a container on Linux without Qt)
+#   ./dev clean        delete the build folder
+#
+# While the app runs from here, saving a file in qml/ reloads the interface at once, with the same pull
+# request still open. Changes to C++ need the app stopped and `./dev` run again; only what changed is rebuilt.
+set -e
+root=$(cd "$(dirname "$0")" && pwd)
+build="$root/build"
+container=reviewnicorn-build
+packages="gcc-c++ cmake ninja-build qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel qt6-qtbase-private-devel gh git python3 mesa-dri-drivers librsvg2-tools"
+
+say() { printf '%s\n' "$*" >&2; }
+have() { command -v "$1" >/dev/null 2>&1; }
+has_qt() { have cmake && { have qmake6 || have qt-cmake || [ -n "$qt_prefix" ]; }; }
+
+qt_prefix=
+if [ "$(uname)" = Darwin ] && have brew; then
+    qt_prefix=$(brew --prefix qt 2>/dev/null || true)
+    [ -d "$qt_prefix/lib/cmake/Qt6" ] || qt_prefix=
+fi
+
+make_container() {
+    say "Creating the container '$container' with Qt and the build tools. This takes a few minutes, once."
+    # On a machine with an NVIDIA card the container needs the host's NVIDIA libraries, or it draws on the CPU.
+    nvidia=; [ -e /proc/driver/nvidia ] && nvidia=--nvidia
+    # shellcheck disable=SC2086
+    distrobox create --yes --pull $nvidia --name "$container" --image registry.fedoraproject.org/fedora:latest --additional-packages "$packages"
+}
+
+setup() {
+    if [ "$(uname)" = Darwin ]; then
+        have brew || { say "Install Homebrew first: https://brew.sh"; exit 1; }
+        brew install qt cmake ninja gh librsvg
+    elif have distrobox && [ -z "$CONTAINER_ID" ]; then
+        distrobox list | grep -qw "$container" || make_container
+        distrobox enter "$container" -- true
+    else
+        say "Install these with your package manager (Fedora names; other distributions have equivalents):"
+        say "  $packages"
+        exit 1
+    fi
+    say "Ready. Run ./dev"
+}
+
+command=${1:-run}
+[ $# -gt 0 ] && shift
+
+case "$command" in
+    setup) setup; exit ;;
+    clean) rm -rf "$build"; exit ;;
+    help|-h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit ;;
+    run|demo|build|test) ;;
+    *) say "Unknown command '$command'. Try ./dev help"; exit 1 ;;
+esac
+
+# A Linux desktop with no Qt to build against (an immutable one, say): do everything in the container.
+if ! has_qt; then
+    if [ "$(uname)" = Linux ] && [ -z "$CONTAINER_ID" ] && have distrobox; then
+        distrobox list | grep -qw "$container" || make_container
+        exec distrobox enter "$container" -- "$root/dev" "$command" "$@"
+    fi
+    say "CMake or Qt 6 is missing. Run ./dev setup"
+    exit 1
+fi
+
+if [ ! -f "$build/CMakeCache.txt" ]; then
+    generator=; have ninja && generator="-G Ninja"
+    # shellcheck disable=SC2086
+    cmake -S "$root" -B "$build" $generator -DCMAKE_BUILD_TYPE=RelWithDebInfo ${qt_prefix:+-DCMAKE_PREFIX_PATH="$qt_prefix"}
+fi
+
+# In a container made without distrobox's --nvidia option on a machine with an NVIDIA card, there are no
+# NVIDIA libraries, and drawing quietly falls back to the CPU, which keeps every core busy. Draw on the
+# machine's other card instead. (Containers this script makes do have the libraries.)
+pick_gpu() {
+    [ "$(uname)" = Linux ] && [ -n "$CONTAINER_ID" ] && [ -z "$DRI_PRIME" ] || return 0
+    [ -e /proc/driver/nvidia ] || return 0
+    for library in /usr/lib64/libEGL_nvidia.so.* /usr/lib/libEGL_nvidia.so.* /usr/lib/*/libEGL_nvidia.so.*; do
+        [ -e "$library" ] && return 0
+    done
+    for node in /sys/class/drm/renderD*; do
+        [ -e "$node/device/driver" ] || continue
+        [ "$(basename "$(readlink -f "$node/device/driver")")" = nvidia ] && continue
+        DRI_PRIME=pci-$(basename "$(readlink -f "$node/device")" | tr ':.' '__')
+        export DRI_PRIME
+        return 0
+    done
+    say "Note: no graphics card is usable from this container, so drawing runs on the CPU and will be slow."
+    say "      Recreating the container with distrobox's --nvidia option fixes that."
+}
+
+if [ "$command" = test ]; then
+    cmake --build "$build" --target coretests
+    exec "$build/coretests" "$@"
+fi
+
+cmake --build "$build" --target reviewnicorn
+[ "$command" = build ] && exit
+
+app="$build/bin/Reviewnicorn"
+[ "$(uname)" = Darwin ] && app="$build/bin/Reviewnicorn.app/Contents/MacOS/Reviewnicorn"
+
+pick_gpu
+export REVIEWNICORN_QML_DIR="$root/qml"
+# Qt's messages go to the system journal on some Linux systems; keep them in this terminal.
+export QT_FORCE_STDERR_LOGGING=1
+if [ "$command" = demo ]; then
+    python3 "$root/scripts/make-fixture.py" "$build/demo" >/dev/null
+    export REVIEWNICORN_MOCK="$build/demo/fixture.json" REVIEWNICORN_DATA_DIR="$build/demo/data"
+    export REVIEWNICORN_SETTINGS_DIR="$build/demo/settings"
+    [ $# -eq 0 ] && set -- -pr 'acme/rocket#42'
+fi
+exec "$app" "$@"
