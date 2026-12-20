@@ -46,7 +46,6 @@ Item {
             }
         }
         TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.store.toggleGroup(root.group.number) }
-        Tip { text: root.group.collapsed ? "Show this group's files" : "Hide this group's files" }
         Row {
             id: trailing
             anchors.right: parent.right

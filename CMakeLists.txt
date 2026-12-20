@@ -51,6 +51,7 @@ qt_add_executable(reviewnicorn
     src/app/main.cpp
     src/app/prefs.cpp src/app/prefs.h
     src/app/prstore.cpp src/app/prstore.h
+    src/app/richtext.cpp src/app/richtext.h
     src/app/theme.cpp src/app/theme.h
 )
 

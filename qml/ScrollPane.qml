@@ -15,16 +15,29 @@ Flickable {
     // at a generous line height, which comes to about eight lines of a diff.
     readonly property real notch: Application.styleHints.wheelScrollLines * 48
 
-    function scrollBy(delta) {
-        contentY = Math.max(0, Math.min(contentY + delta, Math.max(0, contentHeight - height)))
-    }
+    // Where the reader left the view. Content that is rebuilt, after a reply or a reload, can be shorter
+    // for a moment, which pushes the view up to fit; once the content is back the view returns here.
+    // Only when things have stayed put for a while is wherever the view ended up taken as the new place.
+    property real wanted: 0
+
+    function fitted(y) { return Math.max(0, Math.min(y, Math.max(0, contentHeight - height))) }
+    function scrollBy(delta) { scrollTo(contentY + delta) }
     function scrollTo(y) {
-        contentY = Math.max(0, Math.min(y, Math.max(0, contentHeight - height)))
+        contentY = fitted(y)
+        wanted = contentY
+    }
+    function restore() {
+        // Content that shrinks must not leave the view looking past its end, either.
+        const y = fitted(wanted)
+        if (y !== contentY) contentY = y
+        settle.restart()
     }
 
-    // Content that shrinks must not leave the view looking past its end.
-    onContentHeightChanged: if (contentY > 0 && contentY > contentHeight - height) scrollTo(contentY)
-    onHeightChanged: if (contentY > 0 && contentY > contentHeight - height) scrollTo(contentY)
+    onContentHeightChanged: restore()
+    onHeightChanged: restore()
+    // Dragging the scroll bar moves the view without going through scrollTo.
+    onContentYChanged: if (ScrollBar.vertical.pressed) wanted = contentY
+    Timer { id: settle; interval: 400; onTriggered: root.wanted = root.contentY }
 
     WheelHandler {
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad

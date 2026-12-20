@@ -5,6 +5,7 @@
 #include "imageproviders.h"
 #include "listmodel.h"
 #include "prefs.h"
+#include "richtext.h"
 #include "prstore.h"
 #include "theme.h"
 
@@ -153,6 +154,7 @@ int main(int argc, char *argv[]) {
     qmlRegisterSingletonInstance(uri, 1, 0, "Theme", &Theme::shared());
     qmlRegisterSingletonInstance(uri, 1, 0, "Helpers", &helpers);
     qmlRegisterType<DiffView>(uri, 1, 0, "DiffView");
+    qmlRegisterType<RichText>(uri, 1, 0, "RichText");
     qmlRegisterUncreatableType<PRStore>(uri, 1, 0, "PRStore", QStringLiteral("Stores belong to the app model"));
     qmlRegisterUncreatableType<AskSession>(uri, 1, 0, "AskSession", QStringLiteral("Sessions belong to a store"));
     qmlRegisterUncreatableType<VariantListModel>(uri, 1, 0, "VariantListModel", QStringLiteral("Models belong to their owners"));

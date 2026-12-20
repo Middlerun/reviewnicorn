@@ -206,6 +206,11 @@ Task<GitHub::Response> GitHub::send(QString method, QString path, QString accept
     if (mocked) {
         // A fixture stands in for GitHub and nothing is kept, so there is nothing stale to show first.
         if (cacheOnly) throw Error(QStringLiteral("Not kept from last time."));
+        // Dev aid: REVIEWNICORN_MOCK_DELAY=<milliseconds> makes changes take that long, as they do on a
+        // real connection, so what the interface shows in the meantime can be looked at.
+        if (const int delay = qEnvironmentVariableIntValue("REVIEWNICORN_MOCK_DELAY"); delay > 0 && !isCacheable(method, path, body)) {
+            co_await sleepMs(delay);
+        }
         co_return mockResponse(method, path, body);
     }
 

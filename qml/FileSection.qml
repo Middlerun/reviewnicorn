@@ -71,8 +71,11 @@ Item {
             noteId: item.id
             label: item.label
             text: item.text
-            homeX: root.x + bodyFrame.x + bodyFrame.width - width - 28 - item.stack * 18
-            homeY: root.contentTop + bodyFrame.y + item.y + 6 + item.stack * 18
+            diffX: root.x + bodyFrame.x
+            diffWidth: bodyFrame.width
+            split: Prefs.splitDiff
+            lineY: root.contentTop + bodyFrame.y + item.y
+            stack: item.stack
         }
     }
 }

@@ -7,10 +7,14 @@
 #include "prefs.h"
 #include "repomanager.h"
 
+#include <QClipboard>
 #include <QCollator>
+#include <QGuiApplication>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QUuid>
 
+#include <functional>
 #include <map>
 #include <memory>
 
@@ -21,6 +25,154 @@ const QChar scopeSeparator(0x1);
 
 void finish(QJSValue done, bool ok) {
     if (done.isCallable()) done.call({QJSValue(ok)});
+}
+
+// MARK: Showing a change before GitHub confirms it
+//
+// Resolving, commenting, editing, deleting and reacting are drawn at once, by changing the loaded pull
+// request the way GitHub is about to. The request then goes out; when it succeeds the pull request is
+// loaded again and the real thing replaces the guess, and when it fails the guess is taken back.
+
+/// Applies `change` to every map in a tree of lists and maps, innermost first. A map it returns false
+/// for is dropped from the list that holds it.
+QVariant patched(const QVariant &value, const std::function<bool(QVariantMap &)> &change, bool *keep = nullptr) {
+    if (value.typeId() == QMetaType::QVariantList) {
+        QVariantList out;
+        for (const QVariant &item : value.toList()) {
+            bool wanted = true;
+            const QVariant result = patched(item, change, &wanted);
+            if (wanted) out.append(result);
+        }
+        return out;
+    }
+    if (value.typeId() == QMetaType::QVariantMap) {
+        QVariantMap map = value.toMap();
+        for (auto it = map.begin(); it != map.end(); ++it) it.value() = patched(it.value(), change);
+        const bool wanted = change(map);
+        if (keep) *keep = wanted;
+        return map;
+    }
+    return value;
+}
+
+bool isThreadMap(const QVariantMap &map) { return map.contains("isResolved") && map.contains("comments"); }
+bool hasNode(const QVariantMap &map, const QString &nodeID) { return map.value("meta").toMap().value("nodeID") == nodeID; }
+
+/// Markdown as rough HTML, to show what was just written until GitHub's own rendering arrives.
+QString roughHtml(const QString &markdown) {
+    static const QRegularExpression blank(QStringLiteral("\\n\\s*\\n")), code(QStringLiteral("`([^`\\n]+)`"));
+    QStringList paragraphs;
+    for (QString paragraph : markdown.trimmed().toHtmlEscaped().split(blank, Qt::SkipEmptyParts)) {
+        paragraph.replace(code, QStringLiteral("<code>\\1</code>"));
+        paragraphs.append(QStringLiteral("<p>") + paragraph.replace(u'\n', QStringLiteral("<br>")) + QStringLiteral("</p>"));
+    }
+    return paragraphs.join(QString());
+}
+
+QString pendingID() {
+    static int next = 0;
+    return QStringLiteral("pending-%1").arg(++next);
+}
+
+QVariantMap commentMap(const ThreadComment &comment) {
+    return {{"id", comment.id}, {"author", comment.author.toVariant()}, {"bodyHTML", comment.bodyHTML},
+            {"date", comment.date.toMSecsSinceEpoch()}, {"meta", comment.meta}};
+}
+
+void applyResolved(PRDetails &details, const QString &threadID, bool resolved) {
+    for (ReviewThread &thread : details.threads) {
+        if (thread.id == threadID) thread.isResolved = resolved;
+    }
+    details.timeline = patched(details.timeline, [&](QVariantMap &map) {
+        if (isThreadMap(map) && map.value("id") == threadID) map["isResolved"] = resolved;
+        return true;
+    }).toList();
+}
+
+/// Changes what the viewer may do with a comment, review or description, wherever it is held.
+void applyMeta(PRDetails &details, const QString &nodeID, const std::function<void(QVariantMap &)> &change) {
+    for (ReviewThread &thread : details.threads) {
+        for (ThreadComment &comment : thread.comments) {
+            if (comment.meta.value("nodeID") == nodeID) change(comment.meta);
+        }
+    }
+    if (details.descriptionMeta.value("nodeID") == nodeID) change(details.descriptionMeta);
+    details.timeline = patched(details.timeline, [&](QVariantMap &map) {
+        if (hasNode(map, nodeID)) {
+            QVariantMap meta = map.value("meta").toMap();
+            change(meta);
+            map["meta"] = meta;
+        }
+        return true;
+    }).toList();
+}
+
+void applyBody(PRDetails &details, const QString &nodeID, const QString &body) {
+    const QString html = roughHtml(body);
+    applyMeta(details, nodeID, [&](QVariantMap &meta) { meta["body"] = body; });
+    for (ReviewThread &thread : details.threads) {
+        for (ThreadComment &comment : thread.comments) {
+            if (comment.meta.value("nodeID") == nodeID) comment.bodyHTML = html;
+        }
+    }
+    if (details.descriptionMeta.value("nodeID") == nodeID) {
+        details.body = body;
+        details.bodyHTML = html;
+    }
+    details.timeline = patched(details.timeline, [&](QVariantMap &map) {
+        if (hasNode(map, nodeID) && map.contains("bodyHTML")) map["bodyHTML"] = html;
+        return true;
+    }).toList();
+}
+
+void applyRemoval(PRDetails &details, const QString &nodeID) {
+    for (ReviewThread &thread : details.threads) {
+        thread.comments.removeIf([&](const ThreadComment &comment) { return comment.meta.value("nodeID") == nodeID; });
+    }
+    details.threads.removeIf([](const ReviewThread &thread) { return thread.comments.isEmpty(); });
+    details.timeline = patched(details.timeline, [&](QVariantMap &map) {
+        if (hasNode(map, nodeID)) return false;
+        // A thread whose only comment went goes with it.
+        return !(isThreadMap(map) && map.value("comments").toList().isEmpty());
+    }).toList();
+}
+
+void applyReaction(PRDetails &details, const QString &nodeID, const QString &content, bool reacted) {
+    applyMeta(details, nodeID, [&](QVariantMap &meta) {
+        QVariantList reactions;
+        bool found = false;
+        for (const QVariant &entry : meta.value("reactions").toList()) {
+            QVariantMap reaction = entry.toMap();
+            if (reaction.value("content") == content) {
+                found = true;
+                reaction["count"] = reaction.value("count").toInt() + (reacted ? 1 : -1);
+                reaction["viewerReacted"] = reacted;
+            }
+            if (reaction.value("count").toInt() > 0) reactions.append(reaction);
+        }
+        if (!found && reacted) {
+            QString emoji;
+            for (const auto &[name, symbol] : GitHub::reactionEmoji()) {
+                if (name == content) emoji = symbol;
+            }
+            reactions.append(QVariantMap{{"content", content}, {"count", 1}, {"viewerReacted", true}, {"emoji", emoji}});
+        }
+        meta["reactions"] = reactions;
+    });
+}
+
+void applyReply(PRDetails &details, const QString &threadID, const ThreadComment &comment) {
+    for (ReviewThread &thread : details.threads) {
+        if (thread.id == threadID) thread.comments.append(comment);
+    }
+    details.timeline = patched(details.timeline, [&](QVariantMap &map) {
+        if (isThreadMap(map) && map.value("id") == threadID) {
+            QVariantList comments = map.value("comments").toList();
+            comments.append(commentMap(comment));
+            map["comments"] = comments;
+        }
+        return true;
+    }).toList();
 }
 
 QString approvalName(Approval approval) {
@@ -281,6 +433,9 @@ Task<void> PRStore::reloadDetails() {
         failure = describe(error);
     }
     if (!failure.isEmpty()) setActionError(failure);
+    // Approval and outstanding code owners are worked out from the reviews, so they follow every reload:
+    // approving used to leave "awaiting review" beside the viewer's own team until the next full reload.
+    if (details) loadOwners(&GitHub::shared(), *details, pathsOf(files));
     co_await loadApproval();
 }
 
@@ -338,6 +493,31 @@ Task<void> PRStore::act(Action action, ActionArgs args, bool reloadMerge, QJSVal
         co_return;
     }
     const PRDetails current = *details;
+    // What can be drawn before GitHub answers is drawn now, and whoever asked is told it is done.
+    const QString nodeID = args.meta.value("nodeID").toString();
+    bool shown = true;
+    switch (action) {
+    case Action::Edit: change([&](PRDetails &next) { applyBody(next, nodeID, args.text); }); break;
+    case Action::Remove: change([&](PRDetails &next) { applyRemoval(next, nodeID); }); break;
+    case Action::React: change([&](PRDetails &next) { applyReaction(next, nodeID, args.text, args.flag); }); break;
+    case Action::Comment:
+        // Closing or reopening along with the comment waits for GitHub: the sidebar is refreshed after it.
+        shown = !args.text.isEmpty() && args.setOpen < 0;
+        if (shown) {
+            change([&](PRDetails &next) {
+                next.timeline.append(QVariantMap{{"kind", "comment"}, {"id", pendingID()}, {"author", viewer().toVariant()},
+                                                 {"bodyHTML", roughHtml(args.text)}, {"date", QDateTime::currentMSecsSinceEpoch()},
+                                                 {"meta", QVariantMap()}});
+            });
+        }
+        break;
+    default: shown = false; break;
+    }
+    if (shown) {
+        finish(done, true);
+        done = QJSValue();
+    }
+
     GitHub &github = GitHub::shared();
     QString failure;
     try {
@@ -360,6 +540,10 @@ Task<void> PRStore::act(Action action, ActionArgs args, bool reloadMerge, QJSVal
         failure = describe(error);
     }
     if (!failure.isEmpty()) {
+        if (shown) {
+            setDetails(current);
+            if (action == Action::Edit || action == Action::Comment) failure = keepingText(failure, args.text);
+        }
         setActionError(failure);
         finish(done, false);
         co_return;
@@ -373,6 +557,32 @@ Task<void> PRStore::act(Action action, ActionArgs args, bool reloadMerge, QJSVal
         co_await reloadDetails();
     }
     finish(done, true);
+}
+
+void PRStore::change(const std::function<void(PRDetails &)> &apply) {
+    if (!details) return;
+    PRDetails next = *details;
+    apply(next);
+    setDetails(next);
+}
+
+User PRStore::viewer() const {
+    if (!details) return {};
+    // The viewer's picture, if they already appear somewhere in the pull request.
+    if (details->author.login == details->viewerLogin) return details->author;
+    for (const ReviewThread &thread : details->threads) {
+        for (const ThreadComment &comment : thread.comments) {
+            if (comment.author.login == details->viewerLogin) return comment.author;
+        }
+    }
+    return User{details->viewerLogin, QStringLiteral("https://github.com/%1.png?size=64").arg(details->viewerLogin)};
+}
+
+QString PRStore::keepingText(const QString &failure, const QString &text) const {
+    if (text.trimmed().isEmpty()) return failure;
+    // The box it was typed in has already been cleared, so it is kept somewhere it can be got back from.
+    QGuiApplication::clipboard()->setText(text);
+    return failure + QStringLiteral("\n\nWhat you wrote has been copied to the clipboard.");
 }
 
 void PRStore::edit(QVariantMap meta, QString body, QJSValue done) {
@@ -1340,20 +1550,33 @@ Task<void> PRStore::post(QJSValue done) {
         co_return;
     }
     const LineKey key = *composing;
+    const std::optional<LineKey> start = composingStart;
+    const PRDetails before = *details;
+    const QString headSHA = before.headSHA;
+    // The comment appears on its line at once, as a thread of its own, and the box closes.
+    ReviewThread thread;
+    thread.id = pendingID();
+    thread.path = key.path;
+    thread.line = key.line;
+    thread.side = key.side;
+    thread.startLine = start ? start->line : 0;
+    thread.comments.append(ThreadComment{pendingID(), 0, viewer(), roughHtml(text), QDateTime::currentDateTimeUtc(), {}});
+    change([&](PRDetails &next) { next.threads.append(thread); });
+    cancelComposing();
+    finish(done, true);
+
     QString failure;
     try {
-        co_await GitHub::shared().addComment(ref, details->headSHA, key, composingStart, text);
+        co_await GitHub::shared().addComment(ref, headSHA, key, start, text);
     } catch (const std::exception &error) {
         failure = describe(error);
     }
     if (!failure.isEmpty()) {
-        setActionError(failure);
-        finish(done, false);
+        setDetails(before);
+        setActionError(keepingText(failure, text));
         co_return;
     }
-    if (composing == key) cancelComposing();
     co_await reloadDetails();
-    finish(done, true);
 }
 
 void PRStore::submitReview(QString event, QString body, QJSValue done) { submit(event, body, done); }
@@ -1376,7 +1599,11 @@ Task<void> PRStore::submit(QString event, QString body, QJSValue done) {
     }
     draftComments.clear();
     emit draftsChanged();
-    co_await reloadDetails();
+    // A review changes who still has to approve and whether the pull request can merge.
+    auto status = loadMerge();
+    auto reloaded = reloadDetails();
+    co_await status;
+    co_await reloaded;
     finish(done, true);
 }
 
@@ -1384,14 +1611,19 @@ void PRStore::reply(QString threadID, QString body, QJSValue done) {
     if (!details) return;
     for (const ReviewThread &thread : details->threads) {
         if (thread.id == threadID && !thread.comments.isEmpty()) {
-            sendReply(thread.comments.first().databaseID, body, done);
+            const PRDetails before = *details;
+            const qint64 first = thread.comments.first().databaseID;
+            const ThreadComment written{pendingID(), 0, viewer(), roughHtml(body), QDateTime::currentDateTimeUtc(), {}};
+            change([&](PRDetails &next) { applyReply(next, threadID, written); });
+            finish(done, true);
+            sendReply(first, body, before);
             return;
         }
     }
     finish(done, false);
 }
 
-Task<void> PRStore::sendReply(qint64 commentID, QString body, QJSValue done) {
+Task<void> PRStore::sendReply(qint64 commentID, QString body, PRDetails before) {
     QString failure;
     try {
         co_await GitHub::shared().reply(ref, commentID, body);
@@ -1399,17 +1631,21 @@ Task<void> PRStore::sendReply(qint64 commentID, QString body, QJSValue done) {
         failure = describe(error);
     }
     if (!failure.isEmpty()) {
-        setActionError(failure);
-        finish(done, false);
+        setDetails(before);
+        setActionError(keepingText(failure, body));
         co_return;
     }
     co_await reloadDetails();
-    finish(done, true);
 }
 
-void PRStore::setResolved(QString threadID, bool resolved) { resolve(threadID, resolved); }
+void PRStore::setResolved(QString threadID, bool resolved) {
+    if (!details) return;
+    const PRDetails before = *details;
+    change([&](PRDetails &next) { applyResolved(next, threadID, resolved); });
+    resolve(threadID, resolved, before);
+}
 
-Task<void> PRStore::resolve(QString threadID, bool resolved) {
+Task<void> PRStore::resolve(QString threadID, bool resolved, PRDetails before) {
     QString failure;
     try {
         co_await GitHub::shared().setResolved(resolved, threadID);
@@ -1417,6 +1653,7 @@ Task<void> PRStore::resolve(QString threadID, bool resolved) {
         failure = describe(error);
     }
     if (!failure.isEmpty()) {
+        setDetails(before);
         setActionError(failure);
         co_return;
     }

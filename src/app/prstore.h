@@ -6,6 +6,8 @@
 #include "task.h"
 
 #include <QJSValue>
+
+#include <functional>
 #include <QObject>
 #include <QPointF>
 #include <QTimer>
@@ -197,8 +199,9 @@ public:
 
     // Sticky notes
     /// How far a note has been dragged from the line it is pinned to.
-    Q_INVOKABLE QPointF noteOffset(QString id) const { return noteOffsets.value(id); }
-    Q_INVOKABLE void setNoteOffset(QString id, QPointF offset) { noteOffsets.insert(id, offset); }
+    /// Where the reader has put a sticky note, as the note describes it; empty for one never moved.
+    Q_INVOKABLE QVariantMap noteAnchor(QString id) const { return noteAnchors.value(id); }
+    Q_INVOKABLE void setNoteAnchor(QString id, QVariantMap anchor) { noteAnchors.insert(id, anchor); }
 
     // Comments and review
     QList<ReviewThread> threads(const LineKey &key) const { return threadsByKey.value(key); }
@@ -307,8 +310,14 @@ private:
     void showCurrentFind();
     Task<void> post(QJSValue done);
     Task<void> submit(QString event, QString body, QJSValue done);
-    Task<void> sendReply(qint64 commentID, QString body, QJSValue done);
-    Task<void> resolve(QString threadID, bool resolved);
+    Task<void> sendReply(qint64 commentID, QString body, PRDetails before);
+    Task<void> resolve(QString threadID, bool resolved, PRDetails before);
+    /// Redraws the pull request with a change made to it, ahead of GitHub confirming the change.
+    void change(const std::function<void(PRDetails &)> &apply);
+    /// The viewer as an author, for what they have just written.
+    User viewer() const;
+    /// A failure message for something written that didn't go through, having saved the text to the clipboard.
+    QString keepingText(const QString &failure, const QString &text) const;
     Task<void> render(QString text, QJSValue done);
 
     VariantListModel rowModel;
@@ -385,7 +394,7 @@ private:
 
     AskSession *asking = nullptr;
     QHash<QString, AskSession *> askSessions;
-    QHash<QString, QPointF> noteOffsets;
+    QHash<QString, QVariantMap> noteAnchors;
     int notesRevision = 0;
 
     // Comments

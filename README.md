@@ -103,6 +103,7 @@ request, so Claude isn't run) and `REVIEWNICORN_SETTINGS_DIR`.
 | `REVIEWNICORN_DEBUG_HIDE_DESCRIPTION=1` | Leaves the description out of the conversation |
 | `REVIEWNICORN_DEBUG_BOTTOM=1` | Scrolls the conversation to its end |
 | `REVIEWNICORN_DEBUG_HOVER=1` | Shows sidebar rows as if hovered |
+| `REVIEWNICORN_MOCK_DELAY=<milliseconds>` | With a fixture, makes changes (comments, resolving, reactions) take that long |
 | `REVIEWNICORN_DEBUG_SCROLL=<seconds>` | After that long, scrolls by itself and reports frame times |
 
 With no display, run under `xvfb-run`. Qt's messages go to the journal on some systems; set
@@ -111,5 +112,5 @@ With no display, run under `xvfb-run`. Qt's messages go to the journal on some s
 ## Limitations
 
 - Descriptions and comments are drawn by Qt's rich-text engine, not a web view. Headings, lists, tables,
-  code, links and images come out right; `<details>` blocks, video and unusual inline HTML are simplified.
+  code, links, images and folding `<details>` sections come out right; video and unusual inline HTML are simplified.
 - Dragging a text selection past the edge of the window doesn't scroll the list.
