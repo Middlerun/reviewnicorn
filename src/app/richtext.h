@@ -80,6 +80,10 @@ private:
     QSet<int> toggled;
     /// The scrolling area this is in, if any, and the connections that follow it.
     QPointer<QQuickItem> viewport;
+    /// How far to shift what is drawn so that it lands on whole pixels of the screen. Where this sits in
+    /// the window can be a fraction of a pixel (a centred column, a half-scrolled list), and text drawn
+    /// there comes out smeared.
+    QPointF nudge;
     QList<QMetaObject::Connection> watching;
     /// The strips in or near view, first and last; and those of them to paint again.
     int firstStrip = 0;

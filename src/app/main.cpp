@@ -2,6 +2,7 @@
 #include "asksession.h"
 #include "diffview.h"
 #include "html.h"
+#include "md4c-html.h"
 #include "imageproviders.h"
 #include "listmodel.h"
 #include "prefs.h"
@@ -33,6 +34,15 @@ public:
 
     Q_INVOKABLE QString relativeTime(double milliseconds) const {
         return ::relativeTime(QDateTime::fromMSecsSinceEpoch(qint64(milliseconds), QTimeZone::UTC));
+    }
+    /// Markdown as HTML, for an HtmlText: Claude's answers. Raw HTML in it is shown as text, not obeyed.
+    Q_INVOKABLE QString markdownHtml(const QString &markdown) const {
+        const QByteArray source = markdown.toUtf8();
+        QByteArray html;
+        md_html(source.constData(), MD_SIZE(source.size()),
+                [](const MD_CHAR *text, MD_SIZE size, void *out) { static_cast<QByteArray *>(out)->append(text, size); },
+                &html, MD_DIALECT_GITHUB | MD_FLAG_NOHTML, 0);
+        return QString::fromUtf8(html);
     }
     Q_INVOKABLE void copy(const QString &text) const { QGuiApplication::clipboard()->setText(text); }
     Q_INVOKABLE void openUrl(const QString &url) const { QDesktopServices::openUrl(QUrl(url)); }
@@ -133,7 +143,10 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationDisplayName(QStringLiteral("Reviewnicorn"));
     QGuiApplication::setDesktopFileName(QStringLiteral("reviewnicorn"));
+#ifndef Q_OS_MACOS
+    // On macOS the icon comes from the app bundle, where it has the margin the Dock expects.
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/qt/qml/Reviewnicorn/resources/AppIcon.png")));
+#endif
 
     // The controls are restyled by the app, which needs a style that allows it; the native ones don't.
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) QQuickStyle::setStyle(QStringLiteral("Basic"));

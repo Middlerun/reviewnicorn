@@ -80,8 +80,12 @@ public:
     Task<void> submitReview(PRRef ref, QString commitSHA, QString event, QString body, QList<DraftComment> drafts);
     /// Merges the PR, or with `automatic` asks GitHub to merge it once its requirements are met.
     /// An empty headline or body leaves GitHub's default in place.
-    Task<void> merge(QString pullRequestID, QString method, QString headSHA, QString headline, QString body, bool automatic);
-    Task<void> disableAutoMerge(QString pullRequestID);
+    /// `includeStack` makes auto-merge cover the pull requests below this one in its stack too.
+    Task<void> merge(QString pullRequestID, QString method, QString headSHA, QString headline, QString body, bool automatic, bool includeStack = false);
+    Task<void> disableAutoMerge(QString pullRequestID, bool includeStack = false);
+    /// Merges a pull request that is in a stack, together with the unmerged ones below it, or with `queue`
+    /// adds them all to the merge queue. GitHub does this in the background; this waits for the outcome.
+    Task<void> mergeStack(PRRef ref, QString method, QString headSHA, QString headline, QString body, bool queue, bool bypass);
     Task<void> enqueue(QString pullRequestID, QString headSHA);
     Task<void> dequeue(QString entryID);
     /// Merges the base branch into the PR's branch.

@@ -227,7 +227,8 @@ Task<GitHub::Response> GitHub::send(QString method, QString path, QString accept
     QNetworkRequest request(QUrl(QStringLiteral("https://api.github.com") + path));
     request.setRawHeader("Authorization", "Bearer " + bearer.toUtf8());
     request.setRawHeader("Accept", accept.toUtf8());
-    request.setRawHeader("X-GitHub-Api-Version", "2022-11-28");
+    // The stack merge is newer than the version the rest of the app was written against.
+    request.setRawHeader("X-GitHub-Api-Version", path.contains(QLatin1String("/merge-async")) ? "2026-03-10" : "2022-11-28");
     request.setRawHeader("User-Agent", "Reviewnicorn");
     request.setTransferTimeout(60'000);
     if (body) request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
@@ -1130,7 +1131,7 @@ Task<void> GitHub::submitReview(PRRef ref, QString commitSHA, QString event, QSt
     co_await request("POST", QStringLiteral("/repos/%1/pulls/%2/reviews").arg(ref.repoPath()).arg(ref.number), payload);
 }
 
-Task<void> GitHub::merge(QString pullRequestID, QString method, QString headSHA, QString headline, QString body, bool automatic) {
+Task<void> GitHub::merge(QString pullRequestID, QString method, QString headSHA, QString headline, QString body, bool automatic, bool includeStack) {
     QJsonObject input{{"pullRequestId", pullRequestID}, {"mergeMethod", method}, {"expectedHeadOid", headSHA}};
     // Rebasing keeps the original commits, so there is no commit message to send.
     if (method != QLatin1String("REBASE")) {
@@ -1138,14 +1139,47 @@ Task<void> GitHub::merge(QString pullRequestID, QString method, QString headSHA,
         if (!body.isEmpty()) input.insert("commitBody", body);
     }
     if (automatic) {
+        if (includeStack) input.insert("includeStack", true);
         co_await mutate("enablePullRequestAutoMerge", "EnablePullRequestAutoMergeInput", input);
     } else {
         co_await mutate("mergePullRequest", "MergePullRequestInput", input);
     }
 }
 
-Task<void> GitHub::disableAutoMerge(QString pullRequestID) {
-    co_await mutate("disablePullRequestAutoMerge", "DisablePullRequestAutoMergeInput", {{"pullRequestId", pullRequestID}});
+Task<void> GitHub::disableAutoMerge(QString pullRequestID, bool includeStack) {
+    QJsonObject input{{"pullRequestId", pullRequestID}};
+    if (includeStack) input.insert("includeStack", true);
+    co_await mutate("disablePullRequestAutoMerge", "DisablePullRequestAutoMergeInput", input);
+}
+
+Task<void> GitHub::mergeStack(PRRef ref, QString method, QString headSHA, QString headline, QString body, bool queue, bool bypass) {
+    // The ordinary merge doesn't take a pull request that is in a stack. This one does, and lands the
+    // unmerged pull requests below it with it, as one operation.
+    // https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request-asynchronously
+    QJsonObject payload{{"sha", headSHA}, {"merge_action", queue ? "merge_queue" : "direct_merge"}};
+    if (!queue) {
+        payload.insert("merge_method", method.toLower());
+        if (method != QLatin1String("REBASE")) {
+            if (!headline.isEmpty()) payload.insert("commit_title", headline);
+            if (!body.isEmpty()) payload.insert("commit_message", body);
+        }
+        if (bypass) payload.insert("bypass_rules", true);
+    }
+    const QString path = QStringLiteral("/repos/%1/pulls/%2/merge-async").arg(ref.repoPath()).arg(ref.number);
+    QJsonValue answer = co_await request("PUT", path, payload);
+    const QString uuid = answer["details"]["uuid"].toString(answer["uuid"].toString());
+    // Asked every second and a half, for up to a minute and a half.
+    for (int attempt = 0; attempt < 60; ++attempt) {
+        const QString status = answer["status"].toString();
+        if (status == QLatin1String("failed")) {
+            const QString reason = answer["details"]["message"].toString(answer["message"].toString());
+            throw Error(reason.isEmpty() ? QStringLiteral("GitHub couldn't merge this stack.") : reason);
+        }
+        if (status != QLatin1String("pending") || uuid.isEmpty()) co_return;
+        co_await sleepMs(1500);
+        answer = co_await request("GET", path + u'/' + uuid);
+    }
+    throw Error(QStringLiteral("GitHub is still merging this stack. Reload in a moment to see how it went."));
 }
 
 Task<void> GitHub::enqueue(QString pullRequestID, QString headSHA) {

@@ -484,12 +484,12 @@ void RichText::watch() {
     watching.clear();
     viewport = nullptr;
     // Anything between here and the scrolling area can move this without it being told, so all are followed.
+    // They are followed all the way up, because where this lands on the screen matters too (see nudge).
     for (QQuickItem *item = this; item; item = item->parentItem()) {
-        if (item->inherits("QQuickFlickable")) {
+        if (!viewport && item->inherits("QQuickFlickable")) {
             viewport = item;
             watching << connect(item, &QQuickItem::widthChanged, this, &RichText::checkVisible)
                      << connect(item, &QQuickItem::heightChanged, this, &RichText::checkVisible);
-            break;
         }
         watching << connect(item, &QQuickItem::xChanged, this, &RichText::checkVisible)
                  << connect(item, &QQuickItem::yChanged, this, &RichText::checkVisible);
@@ -505,9 +505,16 @@ void RichText::checkVisible() {
         first = qMax(0, int(std::floor((seen.top() - Margin) / StripHeight)));
         last = qMin(count - 1, int(std::floor((seen.bottom() + Margin) / StripHeight)));
     }
-    if (first == firstStrip && last == lastStrip) return;
+    QPointF shift;
+    if (window()) {
+        const qreal ratio = window()->effectiveDevicePixelRatio();
+        const QPointF onScreen = mapToScene(QPointF(0, 0)) * ratio;
+        shift = QPointF(std::round(onScreen.x()) - onScreen.x(), std::round(onScreen.y()) - onScreen.y()) / ratio;
+    }
+    if (first == firstStrip && last == lastStrip && shift == nudge) return;
     firstStrip = first;
     lastStrip = last;
+    nudge = shift;
     update();
 }
 
@@ -536,7 +543,7 @@ QImage RichText::strip(int index, qreal ratio) const {
 
 namespace {
 /// The strips on screen, by number, so that scrolling and selecting only make the ones that changed.
-struct Strips : QSGNode {
+struct Strips : QSGTransformNode {
     QHash<int, QSGImageNode *> shown;
     qreal ratio = 0;
     qreal width = 0;
@@ -554,6 +561,9 @@ QSGNode *RichText::updatePaintNode(QSGNode *old, UpdatePaintNodeData *) {
     if (ratio != strips->ratio || width() != strips->width) allStale = true;
     strips->ratio = ratio;
     strips->width = width();
+    QMatrix4x4 onPixels;
+    onPixels.translate(nudge.x(), nudge.y());
+    strips->setMatrix(onPixels);
     for (auto it = strips->shown.begin(); it != strips->shown.end();) {
         if (allStale || stale.contains(it.key()) || it.key() < firstStrip || it.key() > lastStrip) {
             delete it.value();

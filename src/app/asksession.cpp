@@ -5,6 +5,7 @@
 #include "prstore.h"
 #include "repomanager.h"
 
+#include <QFile>
 #include <QPointer>
 
 AskSession::AskSession(PRStore *store, QString title, QString focus)
@@ -28,6 +29,14 @@ void AskSession::send(QString question) {
     const QList<Ask::Message> history = messages;
     messages.append({true, text});
     emit messagesChanged();
+    // Dev aid: REVIEWNICORN_MOCK_ANSWER=<file> answers every question with that file's text, without
+    // Claude, so the way answers are drawn can be looked at.
+    if (const QString canned = qEnvironmentVariable("REVIEWNICORN_MOCK_ANSWER"); !canned.isEmpty()) {
+        QFile file(canned);
+        if (file.open(QIODevice::ReadOnly)) messages.append({false, QString::fromUtf8(file.readAll())});
+        emit messagesChanged();
+        return;
+    }
     setStatus(QStringLiteral("Preparing…"));
     cancel = CancelToken();
     answer(text, history, cancel);

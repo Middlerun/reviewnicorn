@@ -23,6 +23,11 @@ Card {
     readonly property bool direct: hasInfo && (info.isReady || (bypass && info.canBypass))
     readonly property bool canAuto: hasInfo && !direct && !info.autoMerge && info.canEnableAutoMerge
 
+    // The open pull requests below this one in its stack. GitHub merges them along with it.
+    readonly property var below: details.stack.entries
+        ? details.stack.entries.filter((entry) => entry.position < details.stack.position && entry.state === "OPEN") : []
+    readonly property string stackWord: below.length > 0 ? " stack" : ""
+
     function count(list, test) { return list.filter(test).length }
     function counted(n, noun) { return n === 1 ? "1 " + noun : n + " " + noun + "s" }
 
@@ -220,6 +225,15 @@ Card {
                         spacing: 10
 
                         Text {
+                            visible: !!root.info.canMerge && root.below.length > 0
+                            width: parent.width
+                            wrapMode: Text.Wrap
+                            text: "Merging this also merges the " + (root.below.length === 1 ? "pull request" : root.below.length + " pull requests")
+                                  + " below it in the stack: " + root.below.map((entry) => "#" + entry.number).join(", ") + "."
+                            color: Theme.secondary
+                            font.pixelSize: 12
+                        }
+                        Text {
                             visible: !root.info.canMerge
                             text: "You don't have permission to merge this pull request."
                             color: Theme.secondary
@@ -229,7 +243,7 @@ Card {
                             visible: !!root.info.canMerge && !!root.info.usesMergeQueue
                             spacing: 10
                             Btn {
-                                text: "Merge when ready"
+                                text: "Merge" + root.stackWord + " when ready"
                                 primary: true
                                 tint: Theme.green
                                 enabled: root.info.mergeable !== "conflicting"
@@ -249,7 +263,8 @@ Card {
                             spacing: 6
                             Btn {
                                 visible: root.direct || root.canAuto || !root.info.autoMerge
-                                text: root.direct || !root.canAuto ? root.labels[root.method] : "Enable auto-merge (" + root.verbs[root.method] + ")"
+                                text: root.direct || !root.canAuto ? root.labels[root.method] + root.stackWord
+                                    : "Enable auto-merge" + (root.below.length > 0 ? " for stack" : "") + " (" + root.verbs[root.method] + ")"
                                 primary: true
                                 tint: root.direct ? (root.info.isReady ? Theme.green : Theme.red) : Theme.accent
                                 enabled: root.direct || root.canAuto
@@ -262,7 +277,7 @@ Card {
                                 anchors.verticalCenter: parent.verticalCenter
                                 icon: "chevron-down"
                                 tip: "Choose how to merge"
-                                onClicked: methods.popup()
+                                onClicked: methods.toggle()
                                 AppMenu {
                                     id: methods
                                     Repeater {
@@ -322,7 +337,7 @@ Card {
                                 spacing: 10
                                 Btn {
                                     readonly property bool auto: root.confirming === "autoMerge"
-                                    text: auto ? "Confirm auto-merge" : "Confirm " + root.verbs[root.method]
+                                    text: auto ? "Confirm auto-merge" : "Confirm " + root.verbs[root.method] + root.stackWord
                                     primary: true
                                     tint: auto ? Theme.accent : root.info.isReady ? Theme.green : Theme.red
                                     busy: root.busy

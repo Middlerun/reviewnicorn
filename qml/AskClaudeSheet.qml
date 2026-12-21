@@ -94,25 +94,32 @@ Popup {
                             id: bubble
                             anchors.right: message.modelData.isUser ? parent.right : undefined
                             width: message.modelData.isUser ? Math.min(words.implicitWidth + 24, parent.width * 0.85) : parent.width
-                            height: words.height + (message.modelData.isUser ? 16 : 0)
+                            height: message.modelData.isUser ? words.height + 16 : answer.height
                             radius: 10
                             color: message.modelData.isUser ? Theme.fade(Theme.accent, 0.15) : "transparent"
+                            // A question, shown as typed.
                             TextEdit {
                                 id: words
-                                x: message.modelData.isUser ? 12 : 0
-                                y: message.modelData.isUser ? 8 : 0
-                                width: parent.width - x * 2
+                                visible: message.modelData.isUser
+                                x: 12
+                                y: 8
+                                width: parent.width - 24
                                 readOnly: true
                                 selectByMouse: true
-                                // An answer is Markdown, fenced code included; a question is shown as typed.
-                                textFormat: message.modelData.isUser ? TextEdit.PlainText : TextEdit.MarkdownText
+                                textFormat: TextEdit.PlainText
                                 wrapMode: TextEdit.Wrap
-                                text: message.modelData.text
+                                text: message.modelData.isUser ? message.modelData.text : ""
                                 color: Theme.text
                                 selectionColor: Theme.textSelection
                                 selectedTextColor: Theme.text
                                 font.pixelSize: 13
-                                onLinkActivated: (link) => Helpers.openUrl(link)
+                            }
+                            // An answer is Markdown, drawn the way comments are.
+                            HtmlText {
+                                id: answer
+                                visible: !message.modelData.isUser
+                                width: parent.width
+                                html: message.modelData.isUser ? "" : Helpers.markdownHtml(message.modelData.text)
                             }
                         }
                     }

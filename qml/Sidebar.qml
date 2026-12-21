@@ -7,6 +7,10 @@ Rectangle {
     id: root
     color: Theme.panel
     signal settingsRequested()
+    function focusFilter() {
+        input.forceActiveFocus()
+        input.selectAll()
+    }
 
     Column {
         id: top

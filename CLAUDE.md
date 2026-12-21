@@ -35,6 +35,11 @@ they differ (see DiffView::updatePaintNode).
   (`resources/github-markdown-*.css`). A styling problem is fixed in the short block of CSS overrides in
   `gitHubStyles()`, not by drawing things by hand. `<details>` folding is done on the HTML beforehand
   (`Html::fold`). Don't copy from Qt's `qlitehtml`: it is GPL.
+- Claude's answers in Ask Claude are Markdown: `Helpers.markdownHtml()` (md4c, `third_party/md4c`) turns
+  them into HTML for an `HtmlText`. `REVIEWNICORN_MOCK_ANSWER=<file>` answers without running Claude.
+- A pull request in a stack merges through `GitHub::mergeStack()` (REST `merge-async`), never the ordinary
+  merge, which GitHub refuses for stacks. `scripts/make-fixture.py --stack` gives the demo a stack.
+- The app icon is drawn by `scripts/make-icon.py`, which writes the SVG, the PNG and the macOS `.icns`.
 - Changes the reader makes (resolve, reply, comment, edit, delete, react) are drawn before GitHub answers:
   `PRStore::change()` with one of the `apply…` helpers, then the request, then a reload or a revert.
   `REVIEWNICORN_MOCK_DELAY=1500` with the demo shows the in-between state.

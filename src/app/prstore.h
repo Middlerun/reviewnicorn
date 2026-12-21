@@ -155,6 +155,10 @@ public:
     Q_INVOKABLE void toggleExpanded(QString path);
     Q_INVOKABLE void toggleDirectory(QString key);
     Q_INVOKABLE void toggleGroup(int number);
+    Q_INVOKABLE void expandGroups();
+    Q_INVOKABLE void collapseGroups();
+    /// Opens the groups that still have a file to look at and closes the rest.
+    Q_INVOKABLE void expandUnviewedGroups();
     Q_INVOKABLE void toggleViewed(QString path);
     /// Marks every file of a group as viewed, or if they all are already, as not viewed.
     Q_INVOKABLE void toggleGroupViewed(int number);

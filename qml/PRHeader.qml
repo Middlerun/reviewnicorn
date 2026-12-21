@@ -88,7 +88,7 @@ Item {
                         icon: "layers"
                         text: visible ? "Stack " + root.details.stack.position + "/" + root.details.stack.entries.length : ""
                         tip: "This pull request is part of a stack. Choose another to open it."
-                        onClicked: stackMenu.popup()
+                        onClicked: stackMenu.toggle()
                         AppMenu {
                             id: stackMenu
                             Repeater {

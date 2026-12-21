@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Reviewnicorn VERSION 0.1.0 LANGUAGES CXX)
+project(Reviewnicorn VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -80,11 +80,21 @@ set_target_properties(reviewnicorn PROPERTIES
     MACOSX_BUNDLE_GUI_IDENTIFIER dev.reviewnicorn.app
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
 )
+if(APPLE)
+    # The icon Finder and the Dock show. Made by scripts/make-icon.py.
+    target_sources(reviewnicorn PRIVATE resources/AppIcon.icns)
+    set_source_files_properties(resources/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    set_target_properties(reviewnicorn PROPERTIES MACOSX_BUNDLE_ICON_FILE AppIcon.icns)
+endif()
 target_include_directories(reviewnicorn PRIVATE src/app)
+# md4c turns Markdown into HTML, for Claude's answers. A copy of release 0.5.2 (MIT).
+add_library(md4c STATIC third_party/md4c/md4c.c third_party/md4c/md4c-html.c third_party/md4c/entity.c)
+target_include_directories(md4c PUBLIC third_party/md4c)
+
 # litehtml lays out GitHub's HTML (src/app/richtext.cpp). A pinned copy: see third_party/litehtml/VERSION.txt.
 set(LITEHTML_ENABLE_LINT OFF CACHE BOOL "" FORCE)
 add_subdirectory(third_party/litehtml EXCLUDE_FROM_ALL)
-target_link_libraries(reviewnicorn PRIVATE rncore litehtml Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg)
+target_link_libraries(reviewnicorn PRIVATE rncore litehtml md4c Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg)
 endif()
 
 enable_testing()

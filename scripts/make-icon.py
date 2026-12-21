@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Draws the app icon: a white unicorn's head with a rainbow horn, between angle brackets, on dark purple.
 
-Writes resources/AppIcon.svg, then resources/AppIcon.png (the one the app is built with) from it.
+Writes resources/AppIcon.svg, then from it resources/AppIcon.png (the one the app is built with) and
+resources/AppIcon.icns (the macOS app bundle's icon).
 The PNG needs rsvg-convert: librsvg2-tools on Fedora, librsvg on Homebrew.
 
 Usage: scripts/make-icon.py        (on a desktop without rsvg-convert, run it in the build container:
@@ -11,6 +12,7 @@ To adjust the icon, change the numbers below and run it again.
 """
 import math
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -161,6 +163,24 @@ def main():
     picture = resources / "AppIcon.png"
     subprocess.run(["rsvg-convert", "-w", str(SIZE), "-h", str(SIZE), str(vector), "-o", str(picture)], check=True)
     print(f"Wrote {picture}")
+    bundle = resources / "AppIcon.icns"
+    bundle.write_bytes(icns(vector))
+    print(f"Wrote {bundle}")
+
+
+# The sizes a macOS icon file holds, each a PNG under a four-letter name.
+ICNS_SIZES = [("icp4", 16), ("icp5", 32), ("icp6", 64), ("ic07", 128), ("ic08", 256), ("ic09", 512), ("ic10", 1024),
+              ("ic11", 32), ("ic12", 64), ("ic13", 256), ("ic14", 512)]
+
+
+def icns(vector):
+    """The macOS icon file, AppIcon.icns: the icon at every size macOS asks for."""
+    pictures = {}
+    # The tile already sits inside its canvas with the margin the Dock and Finder expect.
+    for size in sorted({size for _, size in ICNS_SIZES}):
+        pictures[size] = subprocess.run(["rsvg-convert", "-w", str(size), "-h", str(size), str(vector)], check=True, capture_output=True).stdout
+    entries = b"".join(name.encode() + struct.pack(">I", len(pictures[size]) + 8) + pictures[size] for name, size in ICNS_SIZES)
+    return b"icns" + struct.pack(">I", len(entries) + 8) + entries
 
 
 if __name__ == "__main__":

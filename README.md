@@ -66,8 +66,9 @@ macOS path, but neither the macOS nor the Windows build has been tried.
     qml            The interface
     icons          Lucide icons (ISC licence, see icons/LICENSE)
     docs           The screenshot above
-    resources      The app icon: AppIcon.svg and the AppIcon.png the app is built with; GitHub's Markdown stylesheets (MIT, see github-markdown-css.LICENSE)
+    resources      The app icon: AppIcon.svg, the AppIcon.png the app is built with and AppIcon.icns for the macOS bundle; GitHub's Markdown stylesheets (MIT, see github-markdown-css.LICENSE)
     third_party    litehtml, the HTML layout engine (BSD, a pinned copy: see VERSION.txt there)
+                   md4c (MIT) turns the Markdown of Claude's answers into HTML
     scripts        make-icon.py draws the icon; make-fixture.py writes the made-up pull request
     tests          Tests of src/core
 
@@ -104,6 +105,7 @@ request, so Claude isn't run) and `REVIEWNICORN_SETTINGS_DIR`.
 | `REVIEWNICORN_DEBUG_HIDE_DESCRIPTION=1` | Leaves the description out of the conversation |
 | `REVIEWNICORN_DEBUG_BOTTOM=1` | Scrolls the conversation to its end |
 | `REVIEWNICORN_DEBUG_HOVER=1` | Shows sidebar rows as if hovered |
+| `REVIEWNICORN_MOCK_ANSWER=<file>` | Ask Claude answers every question with that file's text, without running Claude |
 | `REVIEWNICORN_MOCK_DELAY=<milliseconds>` | With a fixture, makes changes (comments, resolving, reactions) take that long |
 | `REVIEWNICORN_DEBUG_SCROLL=<seconds>` | After that long, scrolls by itself and reports frame times |
 

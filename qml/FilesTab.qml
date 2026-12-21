@@ -171,7 +171,8 @@ Rectangle {
     Rectangle {
         anchors { left: list.left; top: list.top }
         visible: !!root.stuckGroup || !!root.stickyFile
-        width: column.width + 32
+        // Up to the scroll bar, not over it.
+        width: list.width - (list.ScrollBar.vertical.visible ? list.ScrollBar.vertical.width : 0)
         height: stuck.height
         color: Theme.canvas
         Column {

@@ -1,0 +1,2 @@
+md4c release 0.5.2 (https://github.com/mity/md4c), MIT licence: see LICENSE.md.
+Only the files the HTML converter needs: md4c.c, md4c-html.c, entity.c and their headers.

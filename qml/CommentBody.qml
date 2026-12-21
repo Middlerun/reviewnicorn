@@ -149,16 +149,27 @@ Column {
                 onClicked: root.confirmingDelete = false
             }
             IconButton {
-                visible: root.hasMeta && !!root.meta.canEdit && !root.confirmingDelete
-                text: "Edit"
-                color: Theme.accent
-                onClicked: root.editing = true
-            }
-            IconButton {
-                visible: root.hasMeta && !!root.meta.canDelete && !root.confirmingDelete
-                text: "Delete"
-                color: Theme.accent
-                onClicked: root.confirmingDelete = true
+                id: more
+                visible: root.hasMeta && (!!root.meta.canEdit || !!root.meta.canDelete) && !root.confirmingDelete
+                icon: "ellipsis"
+                tip: "More actions"
+                onClicked: actions.toggle(more, 0, more.height + 2)
+                AppMenu {
+                    id: actions
+                    AppMenuItem {
+                        text: "Edit"
+                        visible: root.hasMeta && !!root.meta.canEdit
+                        height: visible ? implicitHeight : 0
+                        onTriggered: root.editing = true
+                    }
+                    AppMenuItem {
+                        text: "Delete"
+                        destructive: true
+                        visible: root.hasMeta && !!root.meta.canDelete
+                        height: visible ? implicitHeight : 0
+                        onTriggered: root.confirmingDelete = true
+                    }
+                }
             }
         }
     }

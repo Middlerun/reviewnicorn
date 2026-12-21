@@ -221,7 +221,12 @@ def main(directory):
             "id": "T_1", "isResolved": False, "isOutdated": False, "path": "internal/launch/throttle.go", "line": 25,
             "originalLine": 25, "diffSide": "RIGHT", "startLine": None, "comments": {"nodes": [thread_comment, reply]},
         }]},
-        "stackEntry": None, "stack": None,
+        # With --stack, this pull request sits on top of #51 in a stack, to show the stack's merge options.
+        "stackEntry": {"position": 2} if "--stack" in sys.argv else None,
+        "stack": {"number": 1, "baseRefName": "main", "size": 2, "entries": {"nodes": [
+            {"position": 1, "pullRequest": {"number": 51, "title": "Document the abort sequence", "state": "OPEN", "isDraft": False}},
+            {"position": 2, "pullRequest": {"number": 42, "title": "Make the relight throttle safe for concurrent use", "state": "OPEN", "isDraft": False}},
+        ]}} if "--stack" in sys.argv else None,
         "reviewRequests": {"nodes": [{"asCodeOwner": True, "requestedReviewer": user("octocat")},
                                      {"asCodeOwner": False, "requestedReviewer": {"name": "Propulsion", "slug": "propulsion"}}]},
         "latestReviews": {"nodes": [{"state": "COMMENTED", "author": user("mireille")}, {"state": "APPROVED", "author": user("grace")}]},
@@ -312,6 +317,7 @@ def main(directory):
     print(os.path.join(directory, "fixture.json"))
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    main(sys.argv[1])
+    arguments = [argument for argument in sys.argv[1:] if argument != "--stack"]
+    if len(arguments) != 1:
+        sys.exit("Usage: make-fixture.py [--stack] <directory>")
+    main(arguments[0])

@@ -519,15 +519,25 @@ Task<void> PRStore::act(Action action, ActionArgs args, bool reloadMerge, QJSVal
     }
 
     GitHub &github = GitHub::shared();
+    const bool stacked = !current.stack.isEmpty();
+    // Merging before GitHub says it is ready is merging past the rules.
+    const bool bypassing = !mergeInfo.value("isReady").toBool();
     QString failure;
     try {
         switch (action) {
         case Action::Edit: co_await github.edit(args.meta, args.text); break;
         case Action::Remove: co_await github.remove(args.meta); break;
         case Action::React: co_await github.setReaction(args.text, args.meta, args.flag); break;
-        case Action::Merge: co_await github.merge(current.nodeID, args.method, current.headSHA, args.headline, args.body, args.flag); break;
-        case Action::DisableAutoMerge: co_await github.disableAutoMerge(current.nodeID); break;
-        case Action::Enqueue: co_await github.enqueue(current.nodeID, current.headSHA); break;
+        // A pull request in a stack merges through its own call, which takes the ones below it along.
+        case Action::Merge:
+            if (stacked && !args.flag) co_await github.mergeStack(ref, args.method, current.headSHA, args.headline, args.body, false, bypassing);
+            else co_await github.merge(current.nodeID, args.method, current.headSHA, args.headline, args.body, args.flag, stacked);
+            break;
+        case Action::DisableAutoMerge: co_await github.disableAutoMerge(current.nodeID, stacked); break;
+        case Action::Enqueue:
+            if (stacked) co_await github.mergeStack(ref, {}, current.headSHA, {}, {}, true, false);
+            else co_await github.enqueue(current.nodeID, current.headSHA);
+            break;
         case Action::Dequeue: co_await github.dequeue(args.text); break;
         case Action::UpdateBranch: co_await github.updateBranch(current.nodeID, current.headSHA); break;
         case Action::MarkReady: co_await github.markReady(current.nodeID); break;
@@ -871,6 +881,26 @@ Task<void> PRStore::group(QList<PRFile> targets, QHash<QString, FileAnalysis> kn
 
 void PRStore::toggleGroup(int number) {
     if (!collapsedGroups.remove(number)) collapsedGroups.insert(number);
+    scheduleRows();
+}
+
+void PRStore::expandGroups() {
+    collapsedGroups.clear();
+    scheduleRows();
+}
+
+void PRStore::collapseGroups() {
+    const QList<int> numbers = groupPaths.keys();
+    collapsedGroups = QSet<int>(numbers.begin(), numbers.end());
+    scheduleRows();
+}
+
+void PRStore::expandUnviewedGroups() {
+    collapsedGroups.clear();
+    for (auto it = groupPaths.constBegin(); it != groupPaths.constEnd(); ++it) {
+        const bool allViewed = std::all_of(it->constBegin(), it->constEnd(), [&](const QString &path) { return viewed.contains(path); });
+        if (allViewed) collapsedGroups.insert(it.key());
+    }
     scheduleRows();
 }
 
