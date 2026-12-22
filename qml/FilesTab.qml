@@ -36,25 +36,39 @@ Rectangle {
         stickyFile = file
     }
 
+    function scrollToTarget() {
+        const target = root.store.lineTarget
+        if (!target || !target.path) return
+        findTimer.path = target.path
+        findTimer.lineID = target.lineID || ""
+        findTimer.serial = target.serial
+        findTimer.restart()
+    }
+    Component.onCompleted: scrollToTarget()
+
     Connections {
         target: root.store
         // Find: once the match's file has been opened and laid out, bring its row to the middle.
         function onFindScrollRequested(path, lineID) {
             findTimer.path = path
             findTimer.lineID = lineID
+            findTimer.serial = -1
             findTimer.restart()
         }
+        function onLineTargetChanged() { root.scrollToTarget() }
     }
     Timer {
         id: findTimer
         property string path
         property string lineID
+        property int serial: -1
         interval: 80
         onTriggered: {
             const entry = root.delegateFor(path)
             if (!entry) return
-            const y = entry.section ? entry.section.lineTop(lineID) : -1
+            const y = entry.section && lineID.length > 0 ? entry.section.lineTop(lineID) : -1
             list.scrollTo(y < 0 ? entry.y + column.y : y - list.height / 2)
+            if (serial >= 0 && root.store.lineTarget.serial === serial) root.store.clearLineTarget()
         }
     }
     // Collapsing a file from its stuck header removes everything that was on screen, which would leave the

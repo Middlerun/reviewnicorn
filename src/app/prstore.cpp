@@ -1441,6 +1441,65 @@ void PRStore::closeFind() {
     setFindQuery(QString());
 }
 
+void PRStore::openThread(QString threadID) {
+    if (!details) return;
+    const ReviewThread *found = nullptr;
+    for (const ReviewThread &thread : details->threads) {
+        if (thread.id == threadID) found = &thread;
+    }
+    if (!found) return;
+    const QString path = found->path;
+    const PRFile *target = file(path);
+    if (!target) return;
+
+    // Open whatever filters, folders and groups could hide the file.
+    if (onlyOwnedFlag && !ownedFiles.contains(path)) {
+        onlyOwnedFlag = false;
+        emit filtersChanged();
+    }
+    if (!selectedCategories.isEmpty()) {
+        const auto analysis = analyses.constFind(path);
+        if (analysis == analyses.constEnd() || !selectedCategories.contains(analysis->category)) {
+            selectedCategories.clear();
+            emit filtersChanged();
+        }
+    }
+    expanded.insert(path);
+    largeDiffsShown.insert(path);
+    bool grouped = false;
+    for (int index = 0; index < groups.size(); ++index) {
+        if (!groups[index].files.contains(path)) continue;
+        grouped = true;
+        collapsedGroups.remove(index + 1);
+    }
+    if (!grouped) collapsedGroups.remove(int(groups.size()) + 1);
+    for (auto it = collapsedDirectories.begin(); it != collapsedDirectories.end();) {
+        const QString folder = it->section(scopeSeparator, -1) + u'/';
+        if (path.startsWith(folder)) it = collapsedDirectories.erase(it); else ++it;
+    }
+
+    QString lineID;
+    if (found->line > 0) {
+        const PRFile shown = displayFile(*target);
+        for (const DiffHunk &hunk : shown.hunks) {
+            for (const DiffLine &line : hunk.lines) {
+                const int number = found->side == DiffSide::Left ? line.oldLine : line.newLine;
+                if (number == found->line) lineID = line.id();
+            }
+        }
+    }
+    rowTimer.stop();
+    rebuildRows();
+    lineTarget = QVariantMap{{"path", path}, {"lineID", lineID}, {"serial", ++lineTargetSerial}};
+    emit lineTargetChanged();
+}
+
+void PRStore::clearLineTarget() {
+    if (lineTarget.isEmpty()) return;
+    lineTarget = {};
+    emit lineTargetChanged();
+}
+
 // MARK: Ask Claude
 
 void PRStore::ask(QString path, QString hunkLineID) {

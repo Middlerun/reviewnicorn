@@ -82,6 +82,8 @@ class PRStore : public QObject {
     /// Path of the file shown whole in a sheet, or empty.
     Q_PROPERTY(QString wholeFile MEMBER wholeFile NOTIFY wholeFileChanged)
     Q_PROPERTY(int notesRevision MEMBER notesRevision NOTIFY notesChanged)
+    /// A line the Files tab should scroll to: `{path, lineID, serial}`, or empty.
+    Q_PROPERTY(QVariantMap lineTarget MEMBER lineTarget NOTIFY lineTargetChanged)
 
 public:
     explicit PRStore(PRRef ref, QObject *parent = nullptr);
@@ -190,6 +192,10 @@ public:
     /// Moves to the next or previous matching line, opening whatever hides it, and scrolls to it.
     Q_INVOKABLE void findStep(int delta);
     Q_INVOKABLE void closeFind();
+    /// Opens a review thread's file at its line in the Files changed tab.
+    Q_INVOKABLE void openThread(QString threadID);
+    /// The Files tab has reached `lineTarget`.
+    Q_INVOKABLE void clearLineTarget();
 
     // Ask Claude
     /// Opens a conversation with Claude about a file, or about the hunk of it that starts with the given line.
@@ -254,6 +260,7 @@ signals:
     void findFocusRequested();
     /// Asks the diff list to scroll to the current match.
     void findScrollRequested(QString path, QString lineID);
+    void lineTargetChanged();
     void askingChanged();
     void wholeFileChanged();
     void notesChanged();
@@ -395,6 +402,8 @@ private:
     QString findQueryText;
     QList<FindMatch> findMatches;
     int findIndex = 0;
+    QVariantMap lineTarget;
+    int lineTargetSerial = 0;
 
     AskSession *asking = nullptr;
     QHash<QString, AskSession *> askSessions;

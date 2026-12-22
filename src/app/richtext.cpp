@@ -202,6 +202,8 @@ std::shared_ptr<litehtml::css> gitHubStyles(int pixelSize) {
         // The summary line of a folding section (Html::fold).
         ".markdown-body a.fold, .markdown-body a.fold:hover { color: %3; text-decoration: none; cursor: pointer; }"
         ".markdown-body .markdown-alert-title img { vertical-align: middle; }"
+        // GitHub gives sub/sup line-height 0; litehtml then collapses every line inside one to no height.
+        ".markdown-body sub, .markdown-body sup { line-height: 2; }"
         "::selection { background-color: %6; color: %3; }")
             .arg(pixelSize).arg(QGuiApplication::font().family(), theme.text.name(), theme.monoFamily(), theme.accent.name(),
                  theme.textSelection.name(QColor::HexArgb).replace(1, 2, QString()) + theme.textSelection.name(QColor::HexArgb).mid(1, 2));

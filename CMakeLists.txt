@@ -82,8 +82,9 @@ set_target_properties(reviewnicorn PROPERTIES
 )
 if(APPLE)
     # The icon Finder and the Dock show. Made by scripts/make-icon.py.
-    target_sources(reviewnicorn PRIVATE resources/AppIcon.icns)
-    set_source_files_properties(resources/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    set(reviewnicorn_icon "${CMAKE_CURRENT_SOURCE_DIR}/resources/AppIcon.icns")
+    set_source_files_properties("${reviewnicorn_icon}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(reviewnicorn PRIVATE "${reviewnicorn_icon}")
     set_target_properties(reviewnicorn PROPERTIES MACOSX_BUNDLE_ICON_FILE AppIcon.icns)
 endif()
 target_include_directories(reviewnicorn PRIVATE src/app)

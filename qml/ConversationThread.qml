@@ -20,16 +20,18 @@ Card {
             width: parent.width
             height: 28
             Row {
+                id: where
                 x: 10
-                width: parent.width - 20
+                width: parent.width - 20 - showButton.width - 4
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 6
                 Text {
                     width: Math.min(implicitWidth, parent.width - 160)
                     text: root.thread.path
-                    color: Theme.text
+                    color: linkHover.hovered ? Theme.accent : Theme.text
                     font.family: Theme.monoFamily
                     font.pixelSize: 12
+                    font.underline: linkHover.hovered
                     elide: Text.ElideLeft
                 }
                 Text {
@@ -37,7 +39,7 @@ Card {
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.thread.startLine > 0 && root.thread.startLine !== root.thread.line
                         ? "lines " + root.thread.startLine + "–" + root.thread.line : "line " + root.thread.line
-                    color: Theme.secondary
+                    color: linkHover.hovered ? Theme.accent : Theme.secondary
                     font.pixelSize: 11
                 }
                 Rectangle {
@@ -50,6 +52,20 @@ Card {
                     border.color: Theme.fade(Theme.orange, 0.7)
                     Text { id: outdated; anchors.centerIn: parent; text: "Outdated"; color: Theme.orange; font.pixelSize: 10; font.weight: Font.DemiBold }
                 }
+                HoverHandler { id: linkHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler {
+                    gesturePolicy: TapHandler.ReleaseWithinBounds
+                    onTapped: root.store.openThread(root.thread.id)
+                }
+            }
+            IconButton {
+                id: showButton
+                anchors { right: parent.right; rightMargin: 2; verticalCenter: parent.verticalCenter }
+                icon: "arrow-right"
+                iconSize: 12
+                padding: 3
+                tip: "Show this line in Files changed"
+                onClicked: root.store.openThread(root.thread.id)
             }
         }
         // A collapsed thread is one line; the code it is about comes back when it is opened.

@@ -15,6 +15,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 SIZE = 1024
@@ -168,9 +169,96 @@ def main():
     print(f"Wrote {bundle}")
 
 
-# The sizes a macOS icon file holds, each a PNG under a four-letter name.
-ICNS_SIZES = [("icp4", 16), ("icp5", 32), ("icp6", 64), ("ic07", 128), ("ic08", 256), ("ic09", 512), ("ic10", 1024),
+# The modern macOS icon chunks, each a PNG of the given pixel size. The 16x16, 32x32 and 64x64
+# points are covered by the retina chunks; PNG data is not valid for the old icp4/icp5/icp6 keys on
+# macOS 10.15 and later, which scramble them, so those are written as RGB plus an alpha mask instead.
+ICNS_SIZES = [("ic07", 128), ("ic08", 256), ("ic09", 512), ("ic10", 1024),
               ("ic11", 32), ("ic12", 64), ("ic13", 256), ("ic14", 512)]
+
+
+def png_rgba(data):
+    """Decodes the 8-bit RGBA non-interlaced PNGs rsvg-convert writes, as rows of (r, g, b, a)."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    offset, idat, width, height = 8, [], 0, 0
+    while offset < len(data):
+        length = struct.unpack(">I", data[offset:offset + 4])[0]
+        kind = data[offset + 4:offset + 8]
+        payload = data[offset + 8:offset + 8 + length]
+        if kind == b"IHDR":
+            width, height, depth, color, _, _, interlace = struct.unpack(">IIBBBBB", payload)
+            if (depth, color, interlace) != (8, 6, 0):
+                raise ValueError("expected an 8-bit non-interlaced RGBA PNG")
+        elif kind == b"IDAT":
+            idat.append(payload)
+        elif kind == b"IEND":
+            break
+        offset += 12 + length
+    raw = zlib.decompress(b"".join(idat))
+    stride = width * 4
+    rows, previous, offset = [], bytearray(stride), 0
+    for _ in range(height):
+        filter_type = raw[offset]
+        offset += 1
+        row = bytearray(raw[offset:offset + stride])
+        offset += stride
+        for i in range(stride):
+            left = row[i - 4] if i >= 4 else 0
+            up = previous[i]
+            upper_left = previous[i - 4] if i >= 4 else 0
+            if filter_type == 1:
+                row[i] = (row[i] + left) & 0xff
+            elif filter_type == 2:
+                row[i] = (row[i] + up) & 0xff
+            elif filter_type == 3:
+                row[i] = (row[i] + ((left + up) >> 1)) & 0xff
+            elif filter_type == 4:
+                p = left + up - upper_left
+                pa, pb, pc = abs(p - left), abs(p - up), abs(p - upper_left)
+                predictor = left if pa <= pb and pa <= pc else up if pb <= pc else upper_left
+                row[i] = (row[i] + predictor) & 0xff
+        rows.append(bytes(row))
+        previous = row
+    return width, height, rows
+
+
+def packbits_rle(data):
+    """The run-length coding the old 32-bit icon types use, one channel at a time."""
+    out = bytearray()
+    i = 0
+    while i < len(data):
+        run = 1
+        while i + run < len(data) and data[i + run] == data[i] and run < 130:
+            run += 1
+        if run >= 3:
+            out.extend((125 + run, data[i]))
+            i += run
+            continue
+        end = i
+        while end < len(data) and end - i < 128:
+            if end + 2 < len(data) and data[end] == data[end + 1] == data[end + 2]:
+                break
+            end += 1
+        count = max(1, end - i)
+        out.append(count - 1)
+        out.extend(data[i:i + count])
+        i += count
+    return bytes(out)
+
+
+def legacy_icons(vector):
+    """24-bit RGB icons with 8-bit alpha masks for 16x16 and 32x32, which older macOS uses."""
+    entries = []
+    for size, rgb_type, mask_type in [(16, "is32", "s8mk"), (32, "il32", "l8mk")]:
+        png = subprocess.run(["rsvg-convert", "-w", str(size), "-h", str(size), str(vector)], check=True, capture_output=True).stdout
+        width, height, rows = png_rgba(png)
+        if (width, height) != (size, size):
+            raise ValueError("unexpected PNG dimensions")
+        rgb = b"".join(packbits_rle(bytes(row[i + channel] for row in rows for i in range(0, len(row), 4))) for channel in range(3))
+        alpha = bytes(row[i + 3] for row in rows for i in range(0, len(row), 4))
+        entries.append((rgb_type, rgb))
+        entries.append((mask_type, alpha))
+    return entries
 
 
 def icns(vector):
@@ -179,7 +267,8 @@ def icns(vector):
     # The tile already sits inside its canvas with the margin the Dock and Finder expect.
     for size in sorted({size for _, size in ICNS_SIZES}):
         pictures[size] = subprocess.run(["rsvg-convert", "-w", str(size), "-h", str(size), str(vector)], check=True, capture_output=True).stdout
-    entries = b"".join(name.encode() + struct.pack(">I", len(pictures[size]) + 8) + pictures[size] for name, size in ICNS_SIZES)
+    chunks = legacy_icons(vector) + [(name, pictures[size]) for name, size in ICNS_SIZES]
+    entries = b"".join(name.encode() + struct.pack(">I", len(data) + 8) + data for name, data in chunks)
     return b"icns" + struct.pack(">I", len(entries) + 8) + entries
 
 

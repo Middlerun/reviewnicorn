@@ -10,6 +10,12 @@ Item {
     readonly property string tab: App.tab
     property bool copiedLink: false
     readonly property bool loaded: store.loadState === "loaded"
+    readonly property bool viewerApproved: {
+        const details = root.store.details
+        if (!details || !details.viewerLogin || !details.reviewers) return false
+        const me = details.viewerLogin.toLowerCase()
+        return details.reviewers.some((reviewer) => (reviewer.login || "").toLowerCase() === me && reviewer.state === "approved")
+    }
 
     Component.onCompleted: store.loadIfNeeded()
 
@@ -17,6 +23,8 @@ Item {
         target: root.store
         // Find works on the diff, so asking for it brings the diff forward.
         function onFindVisibleChanged() { if (root.store.findVisible) App.tab = "files" }
+        // A thread's file link also needs the diff in front.
+        function onLineTargetChanged() { if (root.store.lineTarget.path) App.tab = "files" }
     }
 
     // The page everything below the bar sits on, also while the pull request is loading.
@@ -93,7 +101,12 @@ Item {
             Item { width: 6; height: 1 }
             Btn {
                 anchors.verticalCenter: parent.verticalCenter
-                text: root.store.drafts.length === 0 ? "Submit review" : "Submit review (" + root.store.drafts.length + ")"
+                icon: root.viewerApproved ? "check" : ""
+                text: root.viewerApproved
+                    ? (root.store.drafts.length === 0 ? "Approved" : "Approved · " + root.store.drafts.length + " pending")
+                    : (root.store.drafts.length === 0 ? "Submit review" : "Submit review (" + root.store.drafts.length + ")")
+                tip: root.viewerApproved ? "You approved this pull request" : ""
+                tint: root.viewerApproved ? Theme.green : Theme.accent
                 primary: true
                 enabled: root.loaded
                 onClicked: review.visible ? review.close() : review.open()
