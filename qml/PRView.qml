@@ -96,7 +96,7 @@ Item {
                 text: root.store.drafts.length === 0 ? "Submit review" : "Submit review (" + root.store.drafts.length + ")"
                 primary: true
                 enabled: root.loaded
-                onClicked: review.open()
+                onClicked: review.visible ? review.close() : review.open()
                 SubmitReview {
                     id: review
                     store: root.store

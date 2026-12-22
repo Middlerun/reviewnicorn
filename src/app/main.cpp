@@ -143,10 +143,7 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationDisplayName(QStringLiteral("Reviewnicorn"));
     QGuiApplication::setDesktopFileName(QStringLiteral("reviewnicorn"));
-#ifndef Q_OS_MACOS
-    // On macOS the icon comes from the app bundle, where it has the margin the Dock expects.
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/qt/qml/Reviewnicorn/resources/AppIcon.png")));
-#endif
 
     // The controls are restyled by the app, which needs a style that allows it; the native ones don't.
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) QQuickStyle::setStyle(QStringLiteral("Basic"));

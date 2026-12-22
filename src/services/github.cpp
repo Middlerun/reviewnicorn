@@ -60,6 +60,7 @@ const QString inboxFields = QStringLiteral(R"(
     number title state isDraft updatedAt additions deletions changedFiles
     isInMergeQueue baseRefName reviewDecision
     latestOpinionatedReviews(first: 30) { nodes { state author { login } } }
+    viewerLatestReview { state submittedAt }
     files(first: %1) { nodes { path } }
     author { login avatarUrl }
     repository { name owner { login } }
@@ -432,6 +433,10 @@ Task<std::optional<InboxItem>> GitHub::inboxItem(QJsonValue node, QString viewer
     }
     item.state = node["state"].toString(QStringLiteral("OPEN"));
     item.isInMergeQueue = node["isInMergeQueue"].toBool();
+    if (text(node["viewerLatestReview"]["state"]) == QLatin1String("APPROVED")
+        && node["viewerLatestReview"]["submittedAt"].isString()) {
+        item.viewerApprovedAt = date(node["viewerLatestReview"]["submittedAt"]);
+    }
     co_return item;
 }
 
@@ -1028,7 +1033,11 @@ Task<std::optional<QSet<QString>>> GitHub::outstandingOwners(PRRef ref, QString 
     for (const QString &approver : std::as_const(approvers)) lowered.insert(approver.toLower());
     QHash<QString, QSet<QString>> teamMembers;
     if (!lowered.isEmpty()) {
-        // Team membership only matters for deciding whether an approver speaks for a team.
+        // Team membership only matters for deciding whether an approver speaks for a team. The viewer's own
+        // teams come from their profile, which works even when the organization's member list can't be read
+        // or is longer than one page.
+        const QSet<QString> mine = co_await teams();
+        const QString viewer = (co_await viewerLogin()).toLower();
         QSet<QString> teamNames;
         for (const QString &path : std::as_const(paths)) {
             for (const QString &owner : owners->owners(path)) {
@@ -1036,7 +1045,11 @@ Task<std::optional<QSet<QString>>> GitHub::outstandingOwners(PRRef ref, QString 
                 if (name.contains(u'/')) teamNames.insert(name);
             }
         }
-        for (const QString &team : std::as_const(teamNames)) teamMembers.insert(team, co_await members(team));
+        for (const QString &team : std::as_const(teamNames)) {
+            QSet<QString> teamMembersIn = co_await members(team);
+            if (mine.contains(team)) teamMembersIn.insert(viewer);
+            teamMembers.insert(team, teamMembersIn);
+        }
     }
     co_return owners->outstandingOwners(paths, lowered, teamMembers);
 }

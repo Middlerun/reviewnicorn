@@ -4,6 +4,7 @@
 #include <QPointer>
 #include <QQuickItem>
 #include <QSet>
+#include <QTimer>
 
 #include <memory>
 
@@ -71,6 +72,8 @@ private:
     /// A link was clicked: a folding section's summary line opens or closes it, anything else is passed on.
     void follow(const QString &address, const QString &image);
     QImage strip(int index, qreal ratio) const;
+    /// Starts or stops painting animated pictures, depending on whether the page has any.
+    void startAnimations();
 
     QString source;
     int size = 13;
@@ -90,4 +93,5 @@ private:
     int lastStrip = -1;
     QSet<int> stale;
     bool allStale = true;
+    QTimer animationTimer;
 };

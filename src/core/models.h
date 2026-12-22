@@ -289,6 +289,9 @@ struct InboxItem {
     QString state = QStringLiteral("OPEN");
     /// Waiting in the base branch's merge queue.
     bool isInMergeQueue = false;
+    /// When the viewer's latest review approved the PR, if it did. Used to keep approved PRs out of Active
+    /// until there is newer activity involving the viewer.
+    QDateTime viewerApprovedAt;
     Approval approval = Approval::None;
 };
 

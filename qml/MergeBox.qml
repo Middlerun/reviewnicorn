@@ -240,14 +240,25 @@ Card {
                             font.pixelSize: 12
                         }
                         Row {
-                            visible: !!root.info.canMerge && !!root.info.usesMergeQueue
+                            visible: !!root.info.canMerge && !!root.info.usesMergeQueue && root.confirming.length === 0
                             spacing: 10
                             Btn {
                                 text: "Merge" + root.stackWord + " when ready"
                                 primary: true
                                 tint: Theme.green
                                 enabled: root.info.mergeable !== "conflicting"
-                                onClicked: root.run((done) => root.store.enqueue(done))
+                                onClicked: {
+                                    if (root.info.isReady) {
+                                        root.run((done) => {
+                                            root.store.enqueue((ok) => {
+                                                if (ok) App.refreshInbox()
+                                                done(ok)
+                                            })
+                                        })
+                                    } else {
+                                        root.begin("autoMerge")
+                                    }
+                                }
                             }
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
@@ -303,7 +314,7 @@ Card {
 
                         // Confirming it
                         Column {
-                            visible: !!root.info.canMerge && !root.info.usesMergeQueue && root.confirming.length > 0
+                            visible: !!root.info.canMerge && root.confirming.length > 0
                             width: parent.width
                             spacing: 10
                             Text {
@@ -349,7 +360,7 @@ Card {
                                             if (!ok) return
                                             root.confirming = ""
                                             root.bypass = false
-                                            if (!auto) App.refreshInbox()
+                                            App.refreshInbox()
                                         })
                                     }
                                 }

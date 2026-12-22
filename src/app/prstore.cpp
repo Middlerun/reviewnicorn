@@ -910,7 +910,12 @@ void PRStore::toggleGroupViewed(int number) {
     for (const QString &path : paths) {
         if (!viewed.contains(path)) unviewed.append(path);
     }
+    const bool markingViewed = !unviewed.isEmpty();
     for (const QString &path : unviewed.isEmpty() ? paths : unviewed) toggleViewed(path);
+    if (markingViewed) {
+        collapsedGroups.insert(number);
+        scheduleRows();
+    }
 }
 
 // MARK: Files

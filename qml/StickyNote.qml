@@ -116,5 +116,4 @@ Item {
         }
         onCanceled: root.dragging = false
     }
-    Tip { text: "Drag to move this note"; hold: root.dragging }
 }

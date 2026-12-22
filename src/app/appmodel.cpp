@@ -579,12 +579,21 @@ Task<QList<InboxItem>> AppModel::loadActive() {
     std::sort(candidates.begin(), candidates.end(), newestFirst);
 
     // A dismissal only matters while the PR is still a candidate; closed and merged PRs drop out.
+    // Approving counts like a dismissal: it is usually the last thing to do with the PR, so it stays out
+    // of Active until there is newer activity involving the viewer.
     QSet<QString> candidateIDs;
     for (const InboxItem &item : std::as_const(candidates)) candidateIDs.insert(item.ref.id());
     dismissed.removeIf([&](const std::pair<const QString &, QDateTime &> &entry) { return !candidateIDs.contains(entry.first); });
+    QHash<QString, QDateTime> hidden;
+    for (auto it = dismissed.constBegin(); it != dismissed.constEnd(); ++it) hidden.insert(it.key(), it.value());
+    for (const InboxItem &item : std::as_const(candidates)) {
+        if (!item.viewerApprovedAt.isValid()) continue;
+        const auto existing = hidden.constFind(item.ref.id());
+        if (existing == hidden.constEnd() || *existing < item.viewerApprovedAt) hidden.insert(item.ref.id(), item.viewerApprovedAt);
+    }
     QList<InboxItem> toCheck;
     for (const InboxItem &item : std::as_const(candidates)) {
-        if (dismissed.contains(item.ref.id())) toCheck.append(item);
+        if (hidden.contains(item.ref.id())) toCheck.append(item);
     }
     if (!toCheck.isEmpty()) {
         const QString viewer = co_await github.viewerLogin();
@@ -595,13 +604,16 @@ Task<QList<InboxItem>> AppModel::loadActive() {
             } catch (const std::exception &) {
                 continue;
             }
-            const auto dismissedAt = dismissed.constFind(item.ref.id());
-            if (involvement && dismissedAt != dismissed.constEnd() && *involvement > *dismissedAt) dismissed.remove(item.ref.id());
+            const auto hiddenAt = hidden.constFind(item.ref.id());
+            if (involvement && hiddenAt != hidden.constEnd() && *involvement > *hiddenAt) {
+                hidden.remove(item.ref.id());
+                dismissed.remove(item.ref.id());
+            }
         }
     }
     QList<InboxItem> items;
     for (const InboxItem &item : std::as_const(candidates)) {
-        if (!dismissed.contains(item.ref.id())) items.append(item);
+        if (!hidden.contains(item.ref.id())) items.append(item);
     }
 
     // PRs added by hand that the searches didn't return: fetch them, and drop any that have closed.

@@ -5,9 +5,11 @@
 
 #include <litehtml.h>
 
+#include <QBuffer>
 #include <QCache>
 #include <QClipboard>
 #include <QFile>
+#include <QImageReader>
 #include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QNetworkAccessManager>
@@ -18,6 +20,7 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSGImageNode>
+#include <QSvgRenderer>
 
 namespace {
 
@@ -54,6 +57,17 @@ QImage kept(const QUrl &url) {
 void keep(const QUrl &url, const QImage &image) {
     const QMutexLocker locker(&fetchedLock);
     fetched().insert(pictureKey(url), new QImage(image), qMax(1, int(image.sizeInBytes() / 1024)));
+}
+
+/// The frames of an animated picture, kept so that laying the text out again doesn't stop it.
+struct Animation {
+    QList<QImage> frames;
+    QList<int> delays;
+};
+
+QCache<QString, Animation> &animations() {
+    static QCache<QString, Animation> cache(64 * 1024);
+    return cache;
 }
 
 /// The address of the first picture inside an element, or empty.
@@ -99,6 +113,30 @@ QPainterPath roundedPath(const QRectF &r, const litehtml::border_radiuses &radiu
     if (tl > 0) path.arcTo(r.left(), r.top(), 2 * tl, 2 * tl, 180, -90);
     path.closeSubpath();
     return path;
+}
+
+/// The bundled line icon for an alert title, in the colour GitHub gives that kind of alert.
+QImage alertIcon(const QString &name) {
+    static const QHash<QString, QPair<QString, QString>> colors{
+        {"lightbulb", {"#1a7f37", "#3fb950"}},
+        {"info", {"#0969da", "#4493f8"}},
+        {"triangle-alert", {"#9a6700", "#d29922"}},
+        {"circle-alert", {"#8250df", "#ab7df8"}},
+        {"octagon-x", {"#cf222e", "#f85149"}},
+    };
+    const auto pair = colors.value(name);
+    const QString color = Theme::shared().dark ? pair.second : pair.first;
+    QByteArray svg;
+    QFile file(QStringLiteral(":/qt/qml/Reviewnicorn/icons/%1.svg").arg(name));
+    if (file.open(QIODevice::ReadOnly)) svg = file.readAll();
+    svg.replace("currentColor", color.toLatin1());
+    const QSize target(32, 32);
+    QImage image(target, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QSvgRenderer renderer(svg);
+    QPainter painter(&image);
+    renderer.render(&painter, QRectF(QPointF(0, 0), QSizeF(target)));
+    return image;
 }
 
 /// Holds the painter to the clipping litehtml asks for, for as long as it lives.
@@ -163,6 +201,7 @@ std::shared_ptr<litehtml::css> gitHubStyles(int pixelSize) {
         ".markdown-body > h1:first-child, .markdown-body > h2:first-child { border-bottom: none; padding-bottom: 0; }"
         // The summary line of a folding section (Html::fold).
         ".markdown-body a.fold, .markdown-body a.fold:hover { color: %3; text-decoration: none; cursor: pointer; }"
+        ".markdown-body .markdown-alert-title img { vertical-align: middle; }"
         "::selection { background-color: %6; color: %3; }")
             .arg(pixelSize).arg(QGuiApplication::font().family(), theme.text.name(), theme.monoFamily(), theme.accent.name(),
                  theme.textSelection.name(QColor::HexArgb).replace(1, 2, QString()) + theme.textSelection.name(QColor::HexArgb).mid(1, 2));
@@ -179,20 +218,54 @@ class RichText::Page : public litehtml::document_container {
 public:
     explicit Page(RichText *owner) : owner(owner) {}
     ~Page() override {
+        // A picture still on its way would otherwise call back into a page that is gone.
+        for (const QPointer<QNetworkReply> &reply : std::as_const(replies)) {
+            if (!reply) continue;
+            QObject::disconnect(reply, nullptr, owner, nullptr);
+            reply->abort();
+            reply->deleteLater();
+        }
         // The document lets go of its fonts as it goes, so it goes first.
         document.reset();
     }
 
     RichText *owner;
     litehtml::document::ptr document;
+    QList<QPointer<QNetworkReply>> replies;
 
     struct Picture {
         QUrl url;
         QImage image;
         /// The picture at the size it was last drawn, in device pixels.
         QImage scaled;
+        QList<QImage> frames;
+        QList<int> delays;
+        int frame = 0;
+        int elapsed = 0;
     };
     std::vector<Picture> pictures;
+
+    bool hasAnimation() const {
+        for (const Picture &picture : pictures) {
+            if (picture.frames.size() > 1) return true;
+        }
+        return false;
+    }
+    bool advanceAnimations(int milliseconds) {
+        bool changed = false;
+        for (Picture &picture : pictures) {
+            if (picture.frames.size() < 2) continue;
+            picture.elapsed += milliseconds;
+            while (picture.elapsed >= picture.delays.value(picture.frame, 100)) {
+                picture.elapsed -= picture.delays.value(picture.frame, 100);
+                picture.frame = (picture.frame + 1) % int(picture.frames.size());
+                picture.image = picture.frames.at(picture.frame);
+                picture.scaled = QImage();
+                changed = true;
+            }
+        }
+        return changed;
+    }
 
     // Fonts and text
 
@@ -333,7 +406,15 @@ public:
         for (size_t index = 0; index < pictures.size(); ++index) {
             if (pictures[index].url == url) return index + 1;
         }
-        Picture picture{url, kept(url), {}};
+        const bool alert = url.scheme() == QLatin1String("alert");
+        Picture picture{url, alert ? alertIcon(url.path()) : kept(url), {}, {}, {}, 0, 0};
+        if (!alert) {
+            if (const Animation *animation = animations().object(pictureKey(url)); animation && animation->frames.size() > 1) {
+                picture.frames = animation->frames;
+                picture.delays = animation->delays;
+                picture.image = picture.frames.first();
+            }
+        }
         pictures.push_back(picture);
         if (picture.image.isNull() && (url.scheme() == QLatin1String("https") || url.scheme() == QLatin1String("http"))) fetch(url);
         return pictures.size();
@@ -365,17 +446,52 @@ public:
         request.setRawHeader("User-Agent", "Reviewnicorn");
         request.setTransferTimeout(30'000);
         QNetworkReply *reply = network().get(request);
+        replies.append(reply);
         QObject::connect(reply, &QNetworkReply::finished, owner, [this, reply, url] {
             reply->deleteLater();
-            QImage image;
-            if (reply->error() != QNetworkReply::NoError || !image.loadFromData(reply->readAll())) return;
+            if (reply->error() != QNetworkReply::NoError) return;
+            const QByteArray data = reply->readAll();
+            QImageReader reader;
+            QBuffer buffer;
+            buffer.setData(data);
+            buffer.open(QIODevice::ReadOnly);
+            reader.setDevice(&buffer);
+            reader.setDecideFormatFromContent(true);
+            QImage image = reader.read();
+            if (image.isNull()) return;
+            Animation animation;
+            animation.frames.append(image);
+            animation.delays.append(qMax(20, reader.nextImageDelay()));
+            while (reader.canRead()) {
+                const QImage frame = reader.read();
+                if (frame.isNull()) break;
+                animation.frames.append(frame);
+                animation.delays.append(qMax(20, reader.nextImageDelay()));
+            }
             keep(url, image);
+            qint64 bytes = 0;
+            for (const QImage &frame : std::as_const(animation.frames)) bytes += frame.sizeInBytes();
+            if (animation.frames.size() > 1) {
+                animations().insert(pictureKey(url), new Animation(animation), qMax(1, int(bytes / 1024)));
+            } else {
+                animation.frames.clear();
+                animation.delays.clear();
+            }
             for (Picture &picture : pictures) {
-                if (picture.url == url) picture.image = image;
+                if (picture.url != url) continue;
+                picture.image = image;
+                if (!animation.frames.isEmpty()) {
+                    picture.frames = animation.frames;
+                    picture.delays = animation.delays;
+                    picture.frame = 0;
+                    picture.elapsed = 0;
+                    picture.scaled = QImage();
+                }
             }
             // The room it takes was worked out without it.
             if (document) document->invalidate_layout_cache();
             owner->layOut();
+            owner->startAnimations();
         });
     }
 
@@ -423,6 +539,10 @@ RichText::RichText(QQuickItem *parent) : QQuickItem(parent) {
     setAcceptHoverEvents(true);
     // Colours come from the stylesheet, which is chosen by theme.
     connect(&Theme::shared(), &Theme::changed, this, &RichText::rebuild);
+    animationTimer.setInterval(30);
+    connect(&animationTimer, &QTimer::timeout, this, [this] {
+        if (page && page->advanceAnimations(30)) repaintAll();
+    });
 }
 
 RichText::~RichText() = default;
@@ -450,6 +570,13 @@ void RichText::rebuild() {
     next->document = litehtml::document::createFromString(whole.toStdString().c_str(), next.get(), builtInStyles(), gitHubStyles(size));
     page = std::move(next);
     layOut();
+    startAnimations();
+}
+
+void RichText::startAnimations() {
+    const bool wanted = page && page->hasAnimation();
+    if (wanted && !animationTimer.isActive()) animationTimer.start();
+    else if (!wanted && animationTimer.isActive()) animationTimer.stop();
 }
 
 void RichText::layOut() {
