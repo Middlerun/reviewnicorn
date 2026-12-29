@@ -50,13 +50,14 @@ QProcessEnvironment Shell::environment() {
     return env;
 }
 
-Task<ShellResult> Shell::run(QString tool, QStringList args, QString cwd, QByteArray input, CancelToken cancel) {
+Task<ShellResult> Shell::run(QString tool, QStringList args, QString cwd, QByteArray input, CancelToken cancel,
+                             QProcessEnvironment environmentOverride) {
     cancel.check();
     const QString exe = QDir::isAbsolutePath(tool) ? tool : locate(tool);
     auto *process = new QProcess;
     process->setProgram(exe);
     process->setArguments(args);
-    process->setProcessEnvironment(environment());
+    process->setProcessEnvironment(environmentOverride.isEmpty() ? environment() : environmentOverride);
     if (!cwd.isEmpty()) process->setWorkingDirectory(cwd);
 
     // -2 stands for a process that never started.

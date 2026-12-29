@@ -26,6 +26,7 @@ Item {
     Text {
         anchors { left: mark.right; leftMargin: 7; right: required.left; rightMargin: 4; verticalCenter: parent.verticalCenter }
         text: root.check.name
+        textFormat: Text.PlainText
         color: root.check.state === "skipped" || root.check.state === "neutral" ? Theme.secondary : Theme.text
         font.pixelSize: 12
         elide: Text.ElideMiddle

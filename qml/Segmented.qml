@@ -43,6 +43,7 @@ Rectangle {
                         visible: !!option.modelData.label
                         anchors.verticalCenter: parent.verticalCenter
                         text: option.modelData.label || ""
+                        textFormat: Text.PlainText
                         color: option.current ? Theme.text : Theme.secondary
                         font.pixelSize: 12
                         font.weight: Font.Medium

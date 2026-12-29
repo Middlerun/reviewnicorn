@@ -23,7 +23,7 @@ Rectangle {
         anchors.centerIn: parent
         spacing: 4
         Icon { anchors.verticalCenter: parent.verticalCenter; name: root.symbol; size: 11; color: root.ink }
-        Text { anchors.verticalCenter: parent.verticalCenter; text: root.title; color: root.ink; font.pixelSize: 11; font.weight: Font.DemiBold }
+        Text { anchors.verticalCenter: parent.verticalCenter; text: root.title; textFormat: Text.PlainText; color: root.ink; font.pixelSize: 11; font.weight: Font.DemiBold }
     }
     HoverHandler { id: hover }
     TapHandler { onTapped: root.clicked() }

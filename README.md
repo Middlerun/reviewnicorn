@@ -2,18 +2,24 @@
 
 *A better way to do manual code reviews*
 
-Reviewnicorn is a desktop app for reviewing GitHub pull requests, for Linux, Windows and macOS. It is built
-with Qt 6: C++20 for the logic, Qt Quick (QML) for the interface.
+Reviewnicorn is a desktop app for reviewing GitHub pull requests, with AI assistance to help you understand
+the changes. It runs on Linux, Windows and macOS.
 
-An AI pass (the `claude` command-line tool) summarises each changed file, sorts it into Risky, Important,
-Routine or Trivial, groups the files into the logical changes the pull request is made of, and pins notes
-to lines worth a look.
+An AI pass (via the `claude` CLI) analyses the changes to help explain them:
+
+- Each file gets a one-line summary of the changes
+- Files are categorised by how significant the changes are: Risky, Important, Routine or Trivial
+- Changed files are grouped into the logical changes the pull request is made of, which you can review
+  one at a time
+- Sticky notes are added to lines that are particularly worth a look
+
+Integration with Claude and GitHub is done via their CLIs, so no extra auth is needed in-app.
 
 ![The Files changed tab of a pull request: files grouped into three logical changes, each file with a one-line summary and marked Risky, Important, Routine or Trivial](docs/screenshot.png)
 
-*The made-up pull request that `./dev demo` opens.*
-
 ## What it needs
+
+The app is built with Qt 6: C++20 for the logic, Qt Quick (QML) for the interface.
 
 To build: CMake 3.21+, a C++20 compiler, and Qt 6.7 or later with the Core, Network, Gui, Qml, Quick,
 QuickControls2, Svg and Test modules.
@@ -73,7 +79,8 @@ macOS path, but neither the macOS nor the Windows build has been tried.
     tests          Tests of src/core
 
 Clones and caches go in the platform's data folder under `Reviewnicorn` (`~/.local/share/Reviewnicorn` on
-Linux). Settings go through QSettings.
+Linux). The folder is created owner-only, because it can contain private repository content. Settings go
+through QSettings.
 
 What GitHub last said is kept there too, so the app has something to show before GitHub answers
 (stale-while-revalidate): `inbox.json` holds the sidebar's rows, and `github/` holds the answers to the
@@ -90,6 +97,9 @@ at launch. Nothing is kept when running on a fixture.
 request, so Claude isn't run) and `REVIEWNICORN_SETTINGS_DIR`.
 
 ## Aids for checking the interface without looking at it
+
+These development aids are ignored in ordinary builds. They are honoured only when CMake has
+`REVIEWNICORN_DEV_AIDS=ON` (which `./dev` sets).
 
 | Variable | Effect |
 | --- | --- |

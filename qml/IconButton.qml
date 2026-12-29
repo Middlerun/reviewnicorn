@@ -48,6 +48,7 @@ Item {
             visible: root.text.length > 0
             anchors.verticalCenter: parent.verticalCenter
             text: root.text
+            textFormat: Text.PlainText
             color: root.active ? Theme.accent : root.color
             font.pixelSize: root.fontSize
             font.weight: root.bold ? Font.DemiBold : Font.Medium

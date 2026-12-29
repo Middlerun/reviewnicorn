@@ -25,6 +25,7 @@ Item {
         Text {
             anchors.verticalCenter: parent.verticalCenter
             text: root.text
+            textFormat: Text.PlainText
             color: root.color
             font.pixelSize: 12
         }

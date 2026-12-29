@@ -19,6 +19,7 @@ Item {
         text: root.text
         contentItem: Text {
             text: root.text
+            textFormat: Text.PlainText
             color: Theme.dark ? "#1d1d1f" : "#ffffff"
             font.pixelSize: 12
             wrapMode: Text.Wrap

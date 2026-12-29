@@ -30,6 +30,8 @@ public:
     int pixelSize() const { return size; }
     /// A picture some text has already fetched, by address; empty if there is none. Safe from any thread.
     static QImage fetchedPicture(const QUrl &url);
+    /// Remembers a picture that was fetched elsewhere (the lightbox), so other views can reuse it.
+    static void rememberPicture(const QUrl &url, const QImage &image);
     void setPixelSize(int pixels);
 
 signals:

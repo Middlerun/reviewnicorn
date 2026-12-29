@@ -66,6 +66,7 @@ Item {
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: root.details.author.login || "ghost"
+                        textFormat: Text.PlainText
                         color: Theme.text; font.pixelSize: 13; font.weight: Font.Medium
                     }
                 }

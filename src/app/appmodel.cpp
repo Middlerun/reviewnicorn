@@ -162,7 +162,7 @@ void AppModel::saveInbox() {
         {"active", itemsToJson(active)},
         {"others", itemsToJson(others.values())},
     }).toJson(QJsonDocument::Compact));
-    file.commit();
+    if (file.commit()) QFile::setPermissions(inboxPath(), QFileDevice::ReadOwner | QFileDevice::WriteOwner);
 }
 
 void AppModel::save() {

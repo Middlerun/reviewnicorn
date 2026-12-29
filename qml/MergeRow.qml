@@ -17,11 +17,12 @@ Item {
         id: text
         anchors { left: parent.left; leftMargin: 46; right: slot.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
         spacing: 2
-        Text { width: parent.width; text: root.title; color: Theme.text; font.pixelSize: 13; font.weight: Font.DemiBold; wrapMode: Text.Wrap }
+        Text { width: parent.width; text: root.title; textFormat: Text.PlainText; color: Theme.text; font.pixelSize: 13; font.weight: Font.DemiBold; wrapMode: Text.Wrap }
         Text {
             visible: root.detail.length > 0
             width: parent.width
             text: root.detail
+            textFormat: Text.PlainText
             color: Theme.secondary
             font.pixelSize: 12
             wrapMode: Text.Wrap

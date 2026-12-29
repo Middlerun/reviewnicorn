@@ -103,6 +103,7 @@ Rectangle {
                 Text {
                     width: parent.width - 20
                     text: App.inboxError
+                    textFormat: Text.PlainText
                     color: Theme.red
                     font.pixelSize: 11
                     wrapMode: Text.Wrap
@@ -112,6 +113,7 @@ Rectangle {
                 visible: App.lookupStatus.length > 0
                 x: 6
                 text: App.lookupStatus
+                textFormat: Text.PlainText
                 color: Theme.secondary
                 font.pixelSize: 11
             }
@@ -133,6 +135,7 @@ Rectangle {
                             spacing: 6
                             Text {
                                 text: section.modelData.title
+                                textFormat: Text.PlainText
                                 color: Theme.text
                                 font.pixelSize: 13
                                 font.weight: Font.Bold

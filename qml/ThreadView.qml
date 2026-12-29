@@ -54,6 +54,7 @@ Rectangle {
                 Text {
                     visible: root.collapsed
                     text: root.first && root.first.author.login ? root.first.author.login : "ghost"
+                    textFormat: Text.PlainText
                     color: Theme.text
                     font.pixelSize: 11
                     font.weight: Font.Medium

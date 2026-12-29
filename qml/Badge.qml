@@ -30,6 +30,7 @@ Rectangle {
             id: label
             anchors.verticalCenter: parent.verticalCenter
             text: root.text
+            textFormat: Text.PlainText
             color: root.filled ? "#ffffff" : root.tint
             font.pixelSize: root.fontSize
             font.weight: Font.DemiBold

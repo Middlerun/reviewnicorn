@@ -147,7 +147,7 @@ void writeCached(const QString &path, int status, const QByteArray &body) {
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) return;
     file.write(QByteArray::number(status) + '\n' + body);
-    file.commit();
+    if (file.commit()) QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
 }
 
 /// Whether an answer is worth keeping: a success, or a plain "not there" (a repository without
@@ -232,16 +232,24 @@ Task<GitHub::Response> GitHub::send(QString method, QString path, QString accept
     request.setRawHeader("X-GitHub-Api-Version", path.contains(QLatin1String("/merge-async")) ? "2026-03-10" : "2022-11-28");
     request.setRawHeader("User-Agent", "Reviewnicorn");
     request.setTransferTimeout(60'000);
+    // Never forward the bearer token to another origin after a redirect.
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
     if (body) request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
 
     QNetworkReply *reply = network.sendCustomRequest(request, method.toUtf8(), payload);
+    constexpr qint64 maxResponseBytes = 64 * 1024 * 1024;
+    QObject::connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 received, qint64 total) {
+        if (total > maxResponseBytes || received > maxResponseBytes) reply->abort();
+    });
     Future<bool> done;
     QObject::connect(reply, &QNetworkReply::finished, reply, [done] { done.resolve(true); });
     co_await done;
     reply->deleteLater();
 
-    Response response{reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), reply->readAll()};
+    const QByteArray responseBody = reply->readAll();
+    Response response{reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), responseBody};
     if (response.status == 0) throw Error(QStringLiteral("GitHub: %1").arg(reply->errorString()));
+    if (response.body.size() > maxResponseBytes) throw Error(QStringLiteral("GitHub: response was too large"));
     if (response.status == 401) token.clear();
     if (cacheable && isKeepable(path, response.status, response.body)) writeCached(kept, response.status, response.body);
     co_return response;
@@ -409,6 +417,7 @@ Task<std::optional<InboxItem>> GitHub::inboxItem(QJsonValue node, QString viewer
 
     InboxItem item;
     item.ref = PRRef{owner, repo, node["number"].toInt()};
+    if (!item.ref.valid()) co_return std::nullopt;
     item.changedFiles = node["changedFiles"].toInt();
     std::optional<QStringList> paths;
     if (item.changedFiles <= approvalFileLimit) {

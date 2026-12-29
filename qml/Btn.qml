@@ -47,6 +47,7 @@ Item {
             id: label
             anchors.verticalCenter: parent.verticalCenter
             text: root.text
+            textFormat: Text.PlainText
             color: root.primary ? Theme.onAccent : root.destructive ? Theme.red : Theme.text
             font.pixelSize: 13
             font.weight: Font.Medium

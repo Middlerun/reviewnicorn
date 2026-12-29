@@ -30,6 +30,7 @@ Rectangle {
                     visible: !!root.draft.isRange
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.draft.lineLabel
+                    textFormat: Text.PlainText
                     color: Theme.secondary
                     font.pixelSize: 11
                 }

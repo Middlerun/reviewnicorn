@@ -5,6 +5,7 @@
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcessEnvironment>
 
 #include <memory>
 
@@ -12,7 +13,10 @@ namespace {
 
 QStringList arguments(const QString &systemPrompt, const QString &schema, const QString &model) {
     QStringList args{
-        "-p", "--restricted", "--strict-mcp-config", "--no-session-persistence",
+        // --restricted ignores user, project and local settings and confines file tools to the working
+        // directory. --safe-mode disables CLAUDE.md, hooks, plugins, custom commands and other
+        // repository-provided customisations so untrusted PR files cannot steer the run.
+        "-p", "--restricted", "--safe-mode", "--strict-mcp-config", "--no-session-persistence",
         "--tools", "Read,Grep,Glob", "--allowedTools", "Read,Grep,Glob",
         "--system-prompt", systemPrompt, "--output-format", "json",
     };
@@ -21,9 +25,20 @@ QStringList arguments(const QString &systemPrompt, const QString &schema, const 
     return args;
 }
 
+/// Drops local credential and agent variables that Claude has no use for, keeping its own auth and
+/// provider configuration intact.
+QProcessEnvironment claudeEnvironment() {
+    QProcessEnvironment env = Shell::environment();
+    for (const char *name : {"GH_TOKEN", "GITHUB_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GIT_ASKPASS", "SSH_ASKPASS",
+                             "SSH_AUTH_SOCK", "SSH_AGENT_PID", "GPG_AGENT_INFO"}) {
+        env.remove(QLatin1String(name));
+    }
+    return env;
+}
+
 /// Runs the CLI and returns the JSON object it prints, or throws saying what went wrong.
 Task<QJsonObject> run(QStringList args, QString prompt, QString worktree, CancelToken cancel) {
-    const ShellResult result = co_await Shell::run("claude", args, worktree, prompt.toUtf8(), cancel);
+    const ShellResult result = co_await Shell::run("claude", args, worktree, prompt.toUtf8(), cancel, claudeEnvironment());
     cancel.check();
     const QJsonObject json = QJsonDocument::fromJson(result.out).object();
     if (!json.contains("type")) {

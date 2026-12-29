@@ -28,6 +28,7 @@ Card {
                 Text {
                     width: Math.min(implicitWidth, parent.width - 160)
                     text: root.thread.path
+                    textFormat: Text.PlainText
                     color: linkHover.hovered ? Theme.accent : Theme.text
                     font.family: Theme.monoFamily
                     font.pixelSize: 12

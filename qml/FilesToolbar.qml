@@ -17,6 +17,7 @@ Item {
         spacing: 3
         Text {
             text: section.title
+            textFormat: Text.PlainText
             color: Theme.secondary
             font.pixelSize: 11
             font.weight: Font.DemiBold
@@ -209,7 +210,7 @@ Item {
             Text {
                 visible: root.store.groupingState === "working"
                 anchors.verticalCenter: parent.verticalCenter
-                text: root.store.groupingMessage; color: Theme.secondary; font.pixelSize: 12
+                text: root.store.groupingMessage; textFormat: Text.PlainText; color: Theme.secondary; font.pixelSize: 12
             }
             Row {
                 visible: root.store.groupingState === "failed"
@@ -225,14 +226,14 @@ Item {
             Text {
                 visible: root.store.analysisState === "working"
                 anchors.verticalCenter: parent.verticalCenter
-                text: root.store.analysisMessage; color: Theme.secondary; font.pixelSize: 12
+                text: root.store.analysisMessage; textFormat: Text.PlainText; color: Theme.secondary; font.pixelSize: 12
             }
             Row {
                 visible: root.store.analysisState === "failed"
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 4
                 Icon { anchors.verticalCenter: parent.verticalCenter; name: "triangle-alert"; size: 12; color: Theme.red }
-                Text { width: Math.min(implicitWidth, 320); text: root.store.analysisMessage; color: Theme.red; font.pixelSize: 12; elide: Text.ElideRight }
+                Text { width: Math.min(implicitWidth, 320); text: root.store.analysisMessage; textFormat: Text.PlainText; color: Theme.red; font.pixelSize: 12; elide: Text.ElideRight }
                 Tip { text: root.store.analysisMessage }
             }
             Btn { visible: root.store.analysisState === "failed"; text: "Retry"; onClicked: root.store.startAnalysis(false) }

@@ -18,6 +18,7 @@
 #include <QFont>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QProcessEnvironment>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -45,7 +46,17 @@ public:
         return QString::fromUtf8(html);
     }
     Q_INVOKABLE void copy(const QString &text) const { QGuiApplication::clipboard()->setText(text); }
-    Q_INVOKABLE void openUrl(const QString &url) const { QDesktopServices::openUrl(QUrl(url)); }
+    /// Opens only ordinary web and mail links. Content in pull requests can contain any URL scheme, and
+    /// handing file: or custom schemes to the OS can launch local handlers or open local files.
+    Q_INVOKABLE bool openUrl(const QString &url) const {
+        const QUrl address(url);
+        if (!address.isValid()) return false;
+        const QString scheme = address.scheme().toLower();
+        if (scheme == QLatin1String("mailto")) return !address.path().isEmpty() && QDesktopServices::openUrl(address);
+        if (scheme != QLatin1String("https") && scheme != QLatin1String("http")) return false;
+        if (address.host().isEmpty() || !address.userInfo().isEmpty()) return false;
+        return QDesktopServices::openUrl(address);
+    }
     Q_INVOKABLE bool debugFlag(const QString &name) const { return qEnvironmentVariableIsSet(("REVIEWNICORN_DEBUG_" + name).toLatin1()); }
     Q_INVOKABLE QString categoryLabel(const QString &name) const {
         const auto category = Category::fromName(name);
@@ -132,7 +143,21 @@ static void startDebugScroll(QQuickWindow *window) {
     });
 }
 
+#ifndef REVIEWNICORN_DEV_AIDS
+/// Release builds ignore REVIEWNICORN_* overrides: they can load arbitrary QML, write screenshots to
+/// arbitrary paths, or redirect settings and cached data.
+static void stripDevelopmentEnvironment() {
+    const QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    for (const QString &key : env.keys()) {
+        if (key.startsWith(QLatin1String("REVIEWNICORN_"))) qunsetenv(key.toLocal8Bit().constData());
+    }
+}
+#endif
+
 int main(int argc, char *argv[]) {
+#ifndef REVIEWNICORN_DEV_AIDS
+    stripDevelopmentEnvironment();
+#endif
     QCoreApplication::setOrganizationName(QStringLiteral("Reviewnicorn"));
     QCoreApplication::setApplicationName(QStringLiteral("Reviewnicorn"));
     // Dev aid: REVIEWNICORN_SETTINGS_DIR keeps settings in a file in that folder, apart from the real ones.

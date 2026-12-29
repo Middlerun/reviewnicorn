@@ -51,7 +51,7 @@ Item {
                 Text { visible: field.text.length === 0; anchors.verticalCenter: parent.verticalCenter; text: "Find in diff"; color: Theme.tertiary; font.pixelSize: 13 }
             }
         }
-        Text { anchors.verticalCenter: parent.verticalCenter; text: root.status; color: Theme.secondary; font.pixelSize: 12 }
+        Text { anchors.verticalCenter: parent.verticalCenter; text: root.status; textFormat: Text.PlainText; color: Theme.secondary; font.pixelSize: 12 }
         IconButton { anchors.verticalCenter: parent.verticalCenter; icon: "chevron-up"; tip: "Previous match"; enabled: root.store.findCount > 0; onClicked: root.store.findStep(-1) }
         IconButton { anchors.verticalCenter: parent.verticalCenter; icon: "chevron-down"; tip: "Next match"; enabled: root.store.findCount > 0; onClicked: root.store.findStep(1) }
     }

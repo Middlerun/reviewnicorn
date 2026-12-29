@@ -27,6 +27,7 @@ Rectangle {
             width: parent.width
             text: root.store.composingLabel + (root.store.composingIsRange
                 ? ". Shift-click a + to change the range." : ". Shift-click another line's + to comment on a range.")
+            textFormat: Text.PlainText
             color: Theme.secondary
             font.pixelSize: 11
             wrapMode: Text.Wrap

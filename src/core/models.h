@@ -21,6 +21,8 @@ struct PRRef {
 
     /// Accepts a PR URL, `owner/repo#123`, or `owner/repo/123`.
     static std::optional<PRRef> parse(const QString &input);
+    /// Whether the owner, repo and number are safe to use as path components and API path parts.
+    bool valid() const;
 };
 
 inline size_t qHash(const PRRef &ref, size_t seed = 0) { return qHashMulti(seed, ref.owner, ref.repo, ref.number); }

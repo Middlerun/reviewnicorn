@@ -39,6 +39,7 @@ Item {
         Text {
             anchors { left: parent.left; leftMargin: 18; verticalCenter: parent.verticalCenter }
             text: root.store.refId
+            textFormat: Text.PlainText
             color: Theme.secondary
             font.pixelSize: 12
         }
@@ -145,6 +146,7 @@ Item {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             text: root.store.loadError
+            textFormat: Text.PlainText
             color: Theme.secondary; font.pixelSize: 13; wrapMode: Text.Wrap
         }
         Btn { anchors.horizontalCenter: parent.horizontalCenter; text: "Retry"; onClicked: root.store.reload() }
@@ -190,7 +192,7 @@ Item {
             y: 12
             spacing: 2
             Text { text: "Something went wrong"; color: Theme.text; font.pixelSize: 13; font.weight: Font.DemiBold }
-            Text { width: parent.width; text: root.store.actionError; color: Theme.secondary; font.pixelSize: 12; wrapMode: Text.Wrap }
+            Text { width: parent.width; text: root.store.actionError; textFormat: Text.PlainText; color: Theme.secondary; font.pixelSize: 12; wrapMode: Text.Wrap }
         }
         Btn {
             id: dismiss

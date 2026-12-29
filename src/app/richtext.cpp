@@ -1,20 +1,17 @@
 #include "richtext.h"
 
 #include "html.h"
+#include "safeimage.h"
 #include "theme.h"
 
 #include <litehtml.h>
 
-#include <QBuffer>
 #include <QCache>
 #include <QClipboard>
 #include <QFile>
-#include <QImageReader>
 #include <QFontMetricsF>
 #include <QGuiApplication>
-#include <QNetworkAccessManager>
 #include <QMutex>
-#include <QNetworkReply>
 #include <QPainter>
 #include <QPainterPath>
 #include <QQuickWindow>
@@ -27,11 +24,6 @@ namespace {
 /// How tall a strip is, and how far beyond the visible part strips are kept painted.
 constexpr int StripHeight = 256;
 constexpr qreal Margin = 384;
-
-QNetworkAccessManager &network() {
-    static QNetworkAccessManager manager;
-    return manager;
-}
 
 /// Pictures already fetched, shared by every piece of text, up to 64 MB. When a pull request is loaded
 /// again its text is made again, and a picture that had to be fetched a second time would leave a gap
@@ -80,11 +72,9 @@ QString pictureIn(const litehtml::element::ptr &element) {
     return {};
 }
 
-/// The picture a link is for: the one it shows, or the one its address plainly names.
-QString pictureFor(const QString &address, const litehtml::element::ptr &anchor) {
-    static const QRegularExpression imageFile(QStringLiteral("\\.(png|jpe?g|gif|webp)($|[?#])"), QRegularExpression::CaseInsensitiveOption);
-    const QString shown = pictureIn(anchor);
-    return !shown.isEmpty() ? shown : imageFile.match(address).hasMatch() ? address : QString();
+/// The picture a link is for: only one it actually shows, not a link that merely ends in an image extension.
+QString pictureFor(const litehtml::element::ptr &anchor) {
+    return pictureIn(anchor);
 }
 
 QColor colorOf(const litehtml::web_color &color) { return QColor(color.red, color.green, color.blue, color.alpha); }
@@ -221,11 +211,10 @@ public:
     explicit Page(RichText *owner) : owner(owner) {}
     ~Page() override {
         // A picture still on its way would otherwise call back into a page that is gone.
-        for (const QPointer<QNetworkReply> &reply : std::as_const(replies)) {
-            if (!reply) continue;
-            QObject::disconnect(reply, nullptr, owner, nullptr);
-            reply->abort();
-            reply->deleteLater();
+        for (const QPointer<SafeImage::Fetcher> &fetcher : std::as_const(fetchers)) {
+            if (!fetcher) continue;
+            fetcher->abort();
+            fetcher->deleteLater();
         }
         // The document lets go of its fonts as it goes, so it goes first.
         document.reset();
@@ -233,7 +222,7 @@ public:
 
     RichText *owner;
     litehtml::document::ptr document;
-    QList<QPointer<QNetworkReply>> replies;
+    QList<QPointer<SafeImage::Fetcher>> fetchers;
 
     struct Picture {
         QUrl url;
@@ -418,7 +407,7 @@ public:
             }
         }
         pictures.push_back(picture);
-        if (picture.image.isNull() && (url.scheme() == QLatin1String("https") || url.scheme() == QLatin1String("http"))) fetch(url);
+        if (picture.image.isNull() && SafeImage::allowed(url, SafeImage::UrlPolicy::GithubHosts)) fetch(url);
         return pictures.size();
     }
     void get_image_size(litehtml::uint_ptr id, litehtml::size &size) override {
@@ -444,57 +433,37 @@ public:
         painter->drawImage(box, picture.scaled);
     }
     void fetch(const QUrl &url) {
-        QNetworkRequest request(url);
-        request.setRawHeader("User-Agent", "Reviewnicorn");
-        request.setTransferTimeout(30'000);
-        QNetworkReply *reply = network().get(request);
-        replies.append(reply);
-        QObject::connect(reply, &QNetworkReply::finished, owner, [this, reply, url] {
-            reply->deleteLater();
-            if (reply->error() != QNetworkReply::NoError) return;
-            const QByteArray data = reply->readAll();
-            QImageReader reader;
-            QBuffer buffer;
-            buffer.setData(data);
-            buffer.open(QIODevice::ReadOnly);
-            reader.setDevice(&buffer);
-            reader.setDecideFormatFromContent(true);
-            QImage image = reader.read();
-            if (image.isNull()) return;
-            Animation animation;
-            animation.frames.append(image);
-            animation.delays.append(qMax(20, reader.nextImageDelay()));
-            while (reader.canRead()) {
-                const QImage frame = reader.read();
-                if (frame.isNull()) break;
-                animation.frames.append(frame);
-                animation.delays.append(qMax(20, reader.nextImageDelay()));
-            }
-            keep(url, image);
-            qint64 bytes = 0;
-            for (const QImage &frame : std::as_const(animation.frames)) bytes += frame.sizeInBytes();
-            if (animation.frames.size() > 1) {
-                animations().insert(pictureKey(url), new Animation(animation), qMax(1, int(bytes / 1024)));
-            } else {
-                animation.frames.clear();
-                animation.delays.clear();
-            }
-            for (Picture &picture : pictures) {
-                if (picture.url != url) continue;
-                picture.image = image;
-                if (!animation.frames.isEmpty()) {
-                    picture.frames = animation.frames;
-                    picture.delays = animation.delays;
-                    picture.frame = 0;
-                    picture.elapsed = 0;
-                    picture.scaled = QImage();
+        auto *fetcher = new SafeImage::Fetcher(url, SafeImage::UrlPolicy::GithubHosts,
+            [this, url](const SafeImage::Decoded &decoded) {
+                if (decoded.isNull()) return;
+                const QImage image = decoded.image;
+                keep(url, image);
+                if (decoded.frames.size() > 1) {
+                    Animation animation;
+                    animation.frames = decoded.frames;
+                    animation.delays = decoded.delays;
+                    qint64 bytes = 0;
+                    for (const QImage &frame : std::as_const(animation.frames)) bytes += frame.sizeInBytes();
+                    animations().insert(pictureKey(url), new Animation(animation), qMax(1, int(bytes / 1024)));
                 }
-            }
-            // The room it takes was worked out without it.
-            if (document) document->invalidate_layout_cache();
-            owner->layOut();
-            owner->startAnimations();
-        });
+                for (Picture &picture : pictures) {
+                    if (picture.url != url) continue;
+                    picture.image = image;
+                    if (decoded.frames.size() > 1) {
+                        picture.frames = decoded.frames;
+                        picture.delays = decoded.delays;
+                        picture.frame = 0;
+                        picture.elapsed = 0;
+                        picture.scaled = QImage();
+                    }
+                }
+                // The room it takes was worked out without it.
+                if (document) document->invalidate_layout_cache();
+                owner->layOut();
+                owner->startAnimations();
+            }, owner);
+        fetchers.append(fetcher);
+        fetcher->start();
     }
 
     // The rest
@@ -504,7 +473,7 @@ public:
     void link(const std::shared_ptr<litehtml::document> &, const litehtml::element::ptr &) override {}
     void on_anchor_click(const char *address, const litehtml::element::ptr &anchor) override {
         // Not acted on here: following a link can end with this page being made again.
-        const QString link = QString::fromUtf8(address), image = pictureFor(link, anchor);
+        const QString link = QString::fromUtf8(address), image = pictureFor(anchor);
         QMetaObject::invokeMethod(owner, [target = owner, link, image] { target->follow(link, image); }, Qt::QueuedConnection);
     }
     void on_mouse_event(const litehtml::element::ptr &, litehtml::mouse_event) override {}
@@ -550,6 +519,10 @@ RichText::RichText(QQuickItem *parent) : QQuickItem(parent) {
 RichText::~RichText() = default;
 
 QImage RichText::fetchedPicture(const QUrl &url) { return kept(url); }
+
+void RichText::rememberPicture(const QUrl &url, const QImage &image) {
+    if (!image.isNull()) keep(url, image);
+}
 
 void RichText::setHtml(const QString &html) {
     if (html == source) return;
@@ -750,7 +723,7 @@ void RichText::mousePressEvent(QMouseEvent *event) {
             if (qstrcmp(element->get_tagName(), "img") == 0 && image.isEmpty()) image = QString::fromUtf8(element->get_attr("src", ""));
             if (qstrcmp(element->get_tagName(), "a") != 0 || !element->get_attr("href")) continue;
             link = QString::fromUtf8(element->get_attr("href"));
-            if (image.isEmpty()) image = pictureFor(link, element);
+            if (image.isEmpty()) image = pictureFor(element);
             break;
         }
         if ((link.isEmpty() && image.isEmpty()) || link.startsWith(QLatin1String("details:"))) {

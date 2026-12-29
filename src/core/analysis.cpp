@@ -11,8 +11,14 @@
 
 QString Paths::root() {
     const QString overridden = qEnvironmentVariable("REVIEWNICORN_DATA_DIR");
-    if (!overridden.isEmpty()) return QDir(overridden).absolutePath();
-    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/Reviewnicorn");
+    const QString root = !overridden.isEmpty()
+        ? QDir(overridden).absolutePath()
+        : QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/Reviewnicorn");
+    if (root.isEmpty()) return root;
+    QDir().mkpath(root);
+    // Everything kept here (clones, caches, inbox) can contain private repository data.
+    QFile::setPermissions(root, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    return root;
 }
 
 namespace {
@@ -35,7 +41,7 @@ void writeJson(const QString &path, const QJsonObject &object) {
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) return;
     file.write(QJsonDocument(object).toJson(QJsonDocument::Compact));
-    file.commit();
+    if (file.commit()) QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
 }
 
 QString prHeading(const PRDetails &pr) {

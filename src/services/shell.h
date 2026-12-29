@@ -27,8 +27,10 @@ QString locate(const QString &tool);
 QProcessEnvironment environment();
 
 /// Runs a tool to completion. Throws only if the process can't be launched; check `status` yourself,
-/// or use `check` to throw on a non-zero exit. Cancelling kills the process.
-Task<ShellResult> run(QString tool, QStringList args, QString cwd = {}, QByteArray input = {}, CancelToken cancel = {});
+/// or use `check` to throw on a non-zero exit. Cancelling kills the process. An empty environment uses
+/// `environment()`, the usual sanitised PATH setup.
+Task<ShellResult> run(QString tool, QStringList args, QString cwd = {}, QByteArray input = {}, CancelToken cancel = {},
+                      QProcessEnvironment environment = {});
 
 /// Like `run`, but a non-zero exit throws an `Error` carrying what the tool printed.
 Task<ShellResult> check(QString tool, QStringList args, QString cwd = {}, QByteArray input = {}, CancelToken cancel = {});

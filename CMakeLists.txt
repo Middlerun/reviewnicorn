@@ -7,6 +7,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Turn this off to build only the logic and its tests, which need no graphical Qt modules.
 option(REVIEWNICORN_BUILD_APP "Build the application, not just its core library and tests" ON)
+# Development/testing environment variables (REVIEWNICORN_*) are ignored unless this is ON.
+# The ./dev script turns it on; release builds should leave it off.
+option(REVIEWNICORN_DEV_AIDS "Honour REVIEWNICORN_* development environment variables" OFF)
 
 find_package(Qt6 6.7 REQUIRED COMPONENTS Core Network Test)
 if(REVIEWNICORN_BUILD_APP)
@@ -52,6 +55,7 @@ qt_add_executable(reviewnicorn
     src/app/prefs.cpp src/app/prefs.h
     src/app/prstore.cpp src/app/prstore.h
     src/app/richtext.cpp src/app/richtext.h
+    src/app/safeimage.cpp src/app/safeimage.h
     src/app/theme.cpp src/app/theme.h
 )
 
@@ -88,6 +92,9 @@ if(APPLE)
     set_target_properties(reviewnicorn PROPERTIES MACOSX_BUNDLE_ICON_FILE AppIcon.icns)
 endif()
 target_include_directories(reviewnicorn PRIVATE src/app)
+if(REVIEWNICORN_DEV_AIDS)
+    target_compile_definitions(reviewnicorn PRIVATE REVIEWNICORN_DEV_AIDS=1)
+endif()
 # md4c turns Markdown into HTML, for Claude's answers. A copy of release 0.5.2 (MIT).
 add_library(md4c STATIC third_party/md4c/md4c.c third_party/md4c/md4c-html.c third_party/md4c/entity.c)
 target_include_directories(md4c PUBLIC third_party/md4c)

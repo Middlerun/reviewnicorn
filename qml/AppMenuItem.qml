@@ -9,6 +9,7 @@ MenuItem {
     contentItem: Text {
         leftPadding: root.checkable ? 18 : 4
         text: root.text
+        textFormat: Text.PlainText
         color: !root.enabled ? Theme.tertiary : root.destructive ? Theme.red : Theme.text
         font.pixelSize: 13
         verticalAlignment: Text.AlignVCenter

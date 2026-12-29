@@ -73,7 +73,9 @@ fi
 if [ ! -f "$build/CMakeCache.txt" ]; then
     generator=; have ninja && generator="-G Ninja"
     # shellcheck disable=SC2086
-    cmake -S "$root" -B "$build" $generator -DCMAKE_BUILD_TYPE=RelWithDebInfo ${qt_prefix:+-DCMAKE_PREFIX_PATH="$qt_prefix"}
+    cmake -S "$root" -B "$build" $generator -DCMAKE_BUILD_TYPE=RelWithDebInfo -DREVIEWNICORN_DEV_AIDS=ON ${qt_prefix:+-DCMAKE_PREFIX_PATH="$qt_prefix"}
+elif ! grep -q '^REVIEWNICORN_DEV_AIDS:BOOL=ON$' "$build/CMakeCache.txt"; then
+    cmake -S "$root" -B "$build" -DREVIEWNICORN_DEV_AIDS=ON
 fi
 
 # In a container made without distrobox's --nvidia option on a machine with an NVIDIA card, there are no

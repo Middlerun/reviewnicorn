@@ -263,6 +263,7 @@ Card {
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "Adds this pull request to the merge queue for " + root.details.baseRefName + "."
+                                textFormat: Text.PlainText
                                 color: Theme.secondary
                                 font.pixelSize: 12
                             }
@@ -341,6 +342,7 @@ Card {
                             Text {
                                 visible: root.method === "REBASE"
                                 text: "The commits on this branch will be rebased onto " + root.details.baseRefName + "."
+                                textFormat: Text.PlainText
                                 color: Theme.secondary
                                 font.pixelSize: 12
                             }

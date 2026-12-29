@@ -31,6 +31,7 @@ Item {
         visible: diff.notice.length > 0
         anchors.centerIn: parent
         text: diff.notice
+        textFormat: Text.PlainText
         color: Theme.secondary
         font.pixelSize: 12
     }

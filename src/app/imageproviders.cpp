@@ -1,13 +1,12 @@
 #include "imageproviders.h"
 
 #include "richtext.h"
+#include "safeimage.h"
 
 #include <QCoreApplication>
 #include <QFile>
 #include <QHash>
 #include <QMutex>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
 #include <QPainter>
 #include <QPointer>
 #include <QPainterPath>
@@ -69,29 +68,72 @@ public:
         // picture is handed back to this response, which lives on the image-loading thread and may be gone by then.
         QPointer<AvatarResponse> self(this);
         QMetaObject::invokeMethod(qApp, [self, url, side] {
-            static QNetworkAccessManager network;
+            if (!self) return;
             QUrl address(url);
             QUrlQuery query(address);
             query.removeAllQueryItems(QStringLiteral("s"));
             query.addQueryItem(QStringLiteral("s"), QString::number(side));
             address.setQuery(query);
-            QNetworkRequest request(address);
-            request.setTransferTimeout(30'000);
-            QNetworkReply *reply = network.get(request);
-            QObject::connect(reply, &QNetworkReply::finished, reply, [self, reply, url, side] {
-                reply->deleteLater();
-                const QImage picture = circle(QImage::fromData(reply->readAll()), side);
-                if (reply->error() == QNetworkReply::NoError) {
-                    QMutexLocker lock(&cacheMutex);
-                    cache.insert(url, picture);
-                }
-                if (!self) return;
-                QMetaObject::invokeMethod(self.data(), [self, picture] {
-                    if (!self) return;
-                    self->image = picture;
-                    emit self->finished();
+            if (!SafeImage::allowed(address, SafeImage::UrlPolicy::GithubHosts)) {
+                QMetaObject::invokeMethod(self.data(), [self] {
+                    if (self) emit self->finished();
                 }, Qt::QueuedConnection);
-            });
+                return;
+            }
+            auto *fetcher = new SafeImage::Fetcher(address, SafeImage::UrlPolicy::GithubHosts,
+                [self, url, side](const SafeImage::Decoded &decoded) {
+                    const QImage picture = circle(decoded.image, side);
+                    if (!decoded.isNull()) {
+                        QMutexLocker lock(&cacheMutex);
+                        cache.insert(url, picture);
+                    }
+                    if (!self) return;
+                    QMetaObject::invokeMethod(self.data(), [self, picture] {
+                        if (!self) return;
+                        self->image = picture;
+                        emit self->finished();
+                    }, Qt::QueuedConnection);
+                }, qApp);
+            fetcher->start();
+        });
+    }
+
+    QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(image); }
+
+private:
+    QImage image;
+};
+
+class PictureResponse : public QQuickImageResponse {
+public:
+    explicit PictureResponse(const QUrl &url) {
+        const QImage cached = RichText::fetchedPicture(url);
+        if (!cached.isNull()) {
+            image = cached;
+            QMetaObject::invokeMethod(this, &QQuickImageResponse::finished, Qt::QueuedConnection);
+            return;
+        }
+        QPointer<PictureResponse> self(this);
+        QMetaObject::invokeMethod(qApp, [self, url] {
+            if (!self) return;
+            if (!SafeImage::allowed(url, SafeImage::UrlPolicy::PublicHttps)) {
+                QMetaObject::invokeMethod(self.data(), [self] {
+                    if (self) emit self->finished();
+                }, Qt::QueuedConnection);
+                return;
+            }
+            auto *fetcher = new SafeImage::Fetcher(url, SafeImage::UrlPolicy::PublicHttps,
+                [self, url](const SafeImage::Decoded &decoded) {
+                    if (!decoded.isNull()) RichText::rememberPicture(url, decoded.image);
+                    const QImage picture = decoded.image;
+                    if (!self) return;
+                    QMetaObject::invokeMethod(self.data(), [self, picture] {
+                        if (!self) return;
+                        self->image = picture;
+                        emit self->finished();
+                    }, Qt::QueuedConnection);
+                }, qApp);
+            fetcher->start();
         });
     }
 
@@ -105,13 +147,11 @@ private:
 
 QQuickImageResponse *AvatarProvider::requestImageResponse(const QString &id, const QSize &requestedSize) {
     const int side = requestedSize.width() > 0 ? requestedSize.width() : 64;
-    return new AvatarResponse(QUrl::fromPercentEncoding(id.toLatin1()), side);
+    return new AvatarResponse(QUrl::fromPercentEncoding(id.toUtf8()), side);
 }
 
 // MARK: Pictures from descriptions and comments
 
-QImage PictureProvider::requestImage(const QString &id, QSize *size, const QSize &) {
-    const QImage image = RichText::fetchedPicture(QUrl(QUrl::fromPercentEncoding(id.toUtf8())));
-    if (size) *size = image.size();
-    return image;
+QQuickImageResponse *PictureProvider::requestImageResponse(const QString &id, const QSize &) {
+    return new PictureResponse(QUrl(QUrl::fromPercentEncoding(id.toUtf8())));
 }

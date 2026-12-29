@@ -14,6 +14,7 @@ Row {
     Text {
         anchors.verticalCenter: parent.verticalCenter
         text: root.author && root.author.login ? root.author.login : "ghost"
+        textFormat: Text.PlainText
         color: Theme.text
         font.pixelSize: 13
         font.weight: Font.DemiBold
@@ -22,6 +23,7 @@ Row {
         visible: root.tag.length > 0
         anchors.verticalCenter: parent.verticalCenter
         text: root.tag
+        textFormat: Text.PlainText
         color: root.tagColor
         font.pixelSize: 13
         font.weight: Font.Medium

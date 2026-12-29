@@ -13,7 +13,7 @@ Popup {
     function show(image, link) {
         root.image = image
         root.link = link
-        // From what the text already fetched; failing that, straight from its address.
+        // From what the text already fetched, or fetched by the provider under the same URL and size limits.
         picture.source = "image://picture/" + encodeURIComponent(image)
         open()
     }
@@ -41,7 +41,6 @@ Popup {
             smooth: true
             mipmap: true
             cache: false
-            onStatusChanged: if (status === Image.Error && root.image && source.toString().startsWith("image://picture/")) source = root.image
         }
         Spinner {
             anchors.centerIn: parent

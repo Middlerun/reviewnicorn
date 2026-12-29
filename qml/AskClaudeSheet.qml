@@ -43,6 +43,7 @@ Popup {
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.min(implicitWidth, bar.width - 230)
                     text: root.session ? root.session.title : ""
+                    textFormat: Text.PlainText
                     color: Theme.secondary
                     font.family: Theme.monoFamily
                     font.pixelSize: 12
@@ -128,14 +129,14 @@ Popup {
                     visible: !!root.session && root.session.status.length > 0
                     spacing: 8
                     Spinner { anchors.verticalCenter: parent.verticalCenter; size: 14 }
-                    Text { anchors.verticalCenter: parent.verticalCenter; text: root.session ? root.session.status : ""; color: Theme.secondary; font.pixelSize: 13 }
+                    Text { anchors.verticalCenter: parent.verticalCenter; text: root.session ? root.session.status : ""; textFormat: Text.PlainText; color: Theme.secondary; font.pixelSize: 13 }
                     Btn { text: "Stop"; onClicked: root.session.stop() }
                 }
                 Row {
                     visible: !!root.session && root.session.error.length > 0
                     spacing: 6
                     Icon { name: "triangle-alert"; size: 14; color: Theme.red }
-                    Text { width: messages.width - 24; text: root.session ? root.session.error : ""; color: Theme.red; font.pixelSize: 13; wrapMode: Text.Wrap }
+                    Text { width: messages.width - 24; text: root.session ? root.session.error : ""; textFormat: Text.PlainText; color: Theme.red; font.pixelSize: 13; wrapMode: Text.Wrap }
                 }
             }
         }

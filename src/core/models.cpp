@@ -2,6 +2,27 @@
 
 #include <QRegularExpression>
 
+namespace {
+
+bool validOwner(const QString &owner) {
+    static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$"));
+    return !owner.isEmpty() && owner.size() <= 100 && re.match(owner).hasMatch();
+}
+
+bool validRepo(const QString &repo) {
+    if (repo.isEmpty() || repo.size() > 100 || repo == QLatin1String(".") || repo == QLatin1String("..")) return false;
+    static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9_.-]+$"));
+    return re.match(repo).hasMatch();
+}
+
+bool validParts(const QString &owner, const QString &repo, int number) {
+    return number > 0 && validOwner(owner) && validRepo(repo);
+}
+
+} // namespace
+
+bool PRRef::valid() const { return validParts(owner, repo, number); }
+
 std::optional<PRRef> PRRef::parse(const QString &input) {
     static const QRegularExpression patterns[] = {
         QRegularExpression(QStringLiteral(R"(github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+))")),
@@ -13,8 +34,9 @@ std::optional<PRRef> PRRef::parse(const QString &input) {
         if (!match.hasMatch()) continue;
         bool ok = false;
         const int number = match.captured(3).toInt(&ok);
-        if (!ok) continue;
-        return PRRef{match.captured(1), match.captured(2), number};
+        const QString owner = match.captured(1), repo = match.captured(2);
+        if (!ok || !validParts(owner, repo, number)) continue;
+        return PRRef{owner, repo, number};
     }
     return std::nullopt;
 }

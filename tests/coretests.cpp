@@ -79,6 +79,10 @@ private slots:
         QCOMPARE(PRRef::parse(" octo/hello-world#42 "), expected);
         QCOMPARE(PRRef::parse("octo/hello-world/42"), expected);
         QVERIFY(!PRRef::parse("not a pr"));
+        QVERIFY(!PRRef::parse("../..#1"));
+        QVERIFY(!PRRef::parse("octo/..#1"));
+        QVERIFY(!PRRef::parse("octo/repo#0"));
+        QVERIFY(PRRef::parse("octo/.github#1").has_value());
     }
 
     void lineKeysSurviveEncoding() {

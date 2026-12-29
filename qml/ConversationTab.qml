@@ -13,8 +13,8 @@ Rectangle {
         property string detail
         width: parent.width
         height: 16
-        Text { text: parent.title; color: Theme.secondary; font.pixelSize: 12; font.weight: Font.DemiBold }
-        Text { anchors.right: parent.right; text: parent.detail; color: Theme.secondary; font.pixelSize: 11 }
+        Text { text: parent.title; textFormat: Text.PlainText; color: Theme.secondary; font.pixelSize: 12; font.weight: Font.DemiBold }
+        Text { anchors.right: parent.right; text: parent.detail; textFormat: Text.PlainText; color: Theme.secondary; font.pixelSize: 11 }
     }
 
     // A submitted review in the timeline: its verdict, its summary comment, and the inline threads it started.
@@ -112,9 +112,9 @@ Rectangle {
         spacing: 8
         Item { width: 22; height: 18; Icon { anchors.centerIn: parent; name: parent.parent.item.icon; size: 12; color: Theme.secondary } }
         Avatar { anchors.verticalCenter: parent.verticalCenter; user: item.actor; size: 16 }
-        Text { text: item.actor.login || "ghost"; color: Theme.text; font.pixelSize: 13; font.weight: Font.Medium }
-        Text { text: item.text; color: Theme.secondary; font.pixelSize: 13 }
-        Text { text: Helpers.relativeTime(item.date); color: Theme.tertiary; font.pixelSize: 13 }
+        Text { text: item.actor.login || "ghost"; textFormat: Text.PlainText; color: Theme.text; font.pixelSize: 13; font.weight: Font.Medium }
+        Text { text: item.text; textFormat: Text.PlainText; color: Theme.secondary; font.pixelSize: 13 }
+        Text { text: Helpers.relativeTime(item.date); textFormat: Text.PlainText; color: Theme.tertiary; font.pixelSize: 13 }
     }
 
     ScrollPane {
@@ -289,6 +289,7 @@ Rectangle {
                         Text {
                             anchors { left: parent.left; leftMargin: 27; right: marks.left; rightMargin: 4; verticalCenter: parent.verticalCenter }
                             text: reviewer.modelData.login
+                            textFormat: Text.PlainText
                             color: Theme.text
                             font.pixelSize: 13
                             elide: Text.ElideMiddle

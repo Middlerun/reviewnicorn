@@ -79,7 +79,7 @@ Item {
         y: 8
         width: parent.width - 22
         spacing: 3
-        Text { text: root.label; color: Theme.fade(Theme.noteText, 0.5); font.family: Theme.monoFamily; font.pixelSize: 10 }
+        Text { text: root.label; textFormat: Text.PlainText; color: Theme.fade(Theme.noteText, 0.5); font.family: Theme.monoFamily; font.pixelSize: 10 }
         Text {
             width: parent.width
             text: root.text

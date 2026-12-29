@@ -45,6 +45,7 @@ Item {
             Text {
                 width: parent.width
                 text: root.row.title
+                textFormat: Text.PlainText
                 color: Theme.text
                 font.pixelSize: 13
                 font.weight: Font.Medium
@@ -56,9 +57,9 @@ Item {
                 width: parent.width
                 spacing: 6
                 clip: true
-                Text { text: root.row.repo + " #" + root.row.number; color: Theme.secondary; font.pixelSize: 11 }
+                Text { text: root.row.repo + " #" + root.row.number; textFormat: Text.PlainText; color: Theme.secondary; font.pixelSize: 11 }
                 // The author's name gives way first when the row is narrow; the avatar still shows who it is.
-                Text { visible: root.row.hasItem; text: root.row.author; color: Theme.secondary; font.pixelSize: 11 }
+                Text { visible: root.row.hasItem; text: root.row.author; textFormat: Text.PlainText; color: Theme.secondary; font.pixelSize: 11 }
                 Text { visible: !!root.row.isDraft; text: "Draft"; color: Theme.secondary; font.pixelSize: 11; font.italic: true }
                 Row {
                     visible: (root.row.stackSize || 0) > 0
