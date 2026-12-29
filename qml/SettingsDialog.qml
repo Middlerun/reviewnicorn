@@ -53,6 +53,17 @@ Popup {
         }
         Row {
             spacing: 10
+            Text { anchors.verticalCenter: parent.verticalCenter; text: "Notifications"; color: Theme.text; font.pixelSize: 13 }
+            TickBox {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Notify when a pull request is merged"
+                tip: "Your pull requests and those in Active, unless you merged them yourself"
+                checked: Prefs.notifyQueuedMerge
+                onToggled: Prefs.notifyQueuedMerge = !Prefs.notifyQueuedMerge
+            }
+        }
+        Row {
+            spacing: 10
             Text { anchors.verticalCenter: parent.verticalCenter; text: "Clones and cache"; color: Theme.text; font.pixelSize: 13 }
             Btn { text: "Show in file manager"; onClicked: App.showDataFolder() }
         }

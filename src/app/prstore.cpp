@@ -532,6 +532,7 @@ Task<void> PRStore::act(Action action, ActionArgs args, bool reloadMerge, QJSVal
         case Action::Merge:
             if (stacked && !args.flag) co_await github.mergeStack(ref, args.method, current.headSHA, args.headline, args.body, false, bypassing);
             else co_await github.merge(current.nodeID, args.method, current.headSHA, args.headline, args.body, args.flag, stacked);
+            if (!args.flag) emit mergedByViewer();
             break;
         case Action::DisableAutoMerge: co_await github.disableAutoMerge(current.nodeID, stacked); break;
         case Action::Enqueue:
@@ -880,8 +881,10 @@ Task<void> PRStore::group(QList<PRFile> targets, QHash<QString, FileAnalysis> kn
 }
 
 void PRStore::toggleGroup(int number) {
-    if (!collapsedGroups.remove(number)) collapsedGroups.insert(number);
+    const bool nowCollapsed = !collapsedGroups.remove(number);
+    if (nowCollapsed) collapsedGroups.insert(number);
     scheduleRows();
+    if (nowCollapsed) emit groupCollapsed(number);
 }
 
 void PRStore::expandGroups() {
@@ -891,17 +894,28 @@ void PRStore::expandGroups() {
 
 void PRStore::collapseGroups() {
     const QList<int> numbers = groupPaths.keys();
+    QList<int> newlyCollapsed;
+    for (int number : numbers) {
+        if (!collapsedGroups.contains(number)) newlyCollapsed.append(number);
+    }
     collapsedGroups = QSet<int>(numbers.begin(), numbers.end());
     scheduleRows();
+    for (int number : newlyCollapsed) emit groupCollapsed(number);
 }
 
 void PRStore::expandUnviewedGroups() {
+    QList<int> newlyCollapsed;
+    for (auto it = groupPaths.constBegin(); it != groupPaths.constEnd(); ++it) {
+        const bool allViewed = std::all_of(it->constBegin(), it->constEnd(), [&](const QString &path) { return viewed.contains(path); });
+        if (allViewed && !collapsedGroups.contains(it.key())) newlyCollapsed.append(it.key());
+    }
     collapsedGroups.clear();
     for (auto it = groupPaths.constBegin(); it != groupPaths.constEnd(); ++it) {
         const bool allViewed = std::all_of(it->constBegin(), it->constEnd(), [&](const QString &path) { return viewed.contains(path); });
         if (allViewed) collapsedGroups.insert(it.key());
     }
     scheduleRows();
+    for (int number : newlyCollapsed) emit groupCollapsed(number);
 }
 
 void PRStore::toggleGroupViewed(int number) {
@@ -911,10 +925,13 @@ void PRStore::toggleGroupViewed(int number) {
         if (!viewed.contains(path)) unviewed.append(path);
     }
     const bool markingViewed = !unviewed.isEmpty();
-    for (const QString &path : unviewed.isEmpty() ? paths : unviewed) toggleViewed(path);
+    // The whole group collapses, so the group's collapsed row is kept in view instead of individual files.
+    for (const QString &path : unviewed.isEmpty() ? paths : unviewed) toggleViewed(path, false);
     if (markingViewed) {
+        const bool wasCollapsed = collapsedGroups.contains(number);
         collapsedGroups.insert(number);
         scheduleRows();
+        if (!wasCollapsed) emit groupCollapsed(number);
     }
 }
 
@@ -1235,18 +1252,27 @@ void PRStore::expandAll() {
 }
 
 void PRStore::collapseAll() {
+    if (expanded.isEmpty()) return;
+    const QStringList collapsed(expanded.cbegin(), expanded.cend());
     expanded.clear();
     scheduleRows();
+    for (const QString &path : collapsed) emit fileCollapsed(path);
 }
 
 void PRStore::expandUnviewed() {
+    const QSet<QString> wasExpanded = expanded;
     expandAll();
     expanded.subtract(viewed);
+    for (const QString &path : wasExpanded) {
+        if (viewed.contains(path)) emit fileCollapsed(path);
+    }
 }
 
 void PRStore::toggleExpanded(QString path) {
-    if (!expanded.remove(path)) expanded.insert(path);
+    const bool collapsed = expanded.remove(path);
+    if (!collapsed) expanded.insert(path);
     scheduleRows();
+    if (collapsed) emit fileCollapsed(path);
 }
 
 void PRStore::toggleDirectory(QString key) {
@@ -1260,17 +1286,19 @@ void PRStore::showLargeDiff(QString path) {
     emit displayChanged(path);
 }
 
-void PRStore::toggleViewed(QString path) {
+void PRStore::toggleViewed(QString path, bool announceCollapse) {
     if (!details) return;
     const bool nowViewed = !viewed.contains(path);
+    bool collapsed = false;
     if (nowViewed) {
         viewed.insert(path);
-        expanded.remove(path);
+        collapsed = expanded.remove(path);
     } else {
         viewed.remove(path);
     }
     emit viewedChanged();
     scheduleRows();
+    if (collapsed && announceCollapse) emit fileCollapsed(path);
     setViewed(nowViewed, path, details->nodeID);
 }
 

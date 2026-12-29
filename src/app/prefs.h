@@ -12,6 +12,7 @@ class Prefs : public QObject {
     Q_PROPERTY(bool dimTests READ dimTests WRITE setDimTests NOTIFY dimTestsChanged)
     Q_PROPERTY(QString claudeModel READ claudeModel WRITE setClaudeModel NOTIFY claudeModelChanged)
     Q_PROPERTY(QString appearance READ appearance WRITE setAppearance NOTIFY appearanceChanged)
+    Q_PROPERTY(bool notifyQueuedMerge READ notifyQueuedMerge WRITE setNotifyQueuedMerge NOTIFY notifyQueuedMergeChanged)
     Q_PROPERTY(double sidebarWidth READ sidebarWidth WRITE setSidebarWidth NOTIFY sidebarWidthChanged)
 
 public:
@@ -25,6 +26,8 @@ public:
     QString claudeModel() const { return settings.value("claudeModel", "sonnet").toString(); }
     /// "light", "dark", or "system" to follow the desktop's setting.
     QString appearance() const { return settings.value("appearance", "system").toString(); }
+    /// Desktop notification when a pull request that was in the merge queue is merged. Off by default.
+    bool notifyQueuedMerge() const { return flag("notifyQueuedMerge", false); }
     double sidebarWidth() const { return settings.value("sidebarWidth", 300).toDouble(); }
 
     void setSplitDiff(bool value) { if (set("splitDiff", value)) emit splitDiffChanged(); }
@@ -33,6 +36,7 @@ public:
     void setDimTests(bool value) { if (set("dimTests", value)) emit dimTestsChanged(); }
     void setClaudeModel(const QString &value) { if (set("claudeModel", value)) emit claudeModelChanged(); }
     void setAppearance(const QString &value) { if (set("appearance", value)) emit appearanceChanged(); }
+    void setNotifyQueuedMerge(bool value) { if (set("notifyQueuedMerge", value)) emit notifyQueuedMergeChanged(); }
     void setSidebarWidth(double value) { if (set("sidebarWidth", value)) emit sidebarWidthChanged(); }
 
     /// Everything else the app remembers goes through here too, so it all lands in one place.
@@ -45,6 +49,7 @@ signals:
     void dimTestsChanged();
     void claudeModelChanged();
     void appearanceChanged();
+    void notifyQueuedMergeChanged();
     void sidebarWidthChanged();
 
 private:

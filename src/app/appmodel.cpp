@@ -2,12 +2,15 @@
 
 #include "analysis.h"
 #include "github.h"
+#include "notifier.h"
 #include "prefs.h"
 
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -43,6 +46,7 @@ QJsonObject itemToJson(const InboxItem &item) {
         {"stackSize", item.stackSize},
         {"state", item.state},
         {"isInMergeQueue", item.isInMergeQueue},
+        {"mergedByViewer", item.mergedByViewer},
         {"approval", approvalName(item.approval)},
     };
 }
@@ -64,6 +68,7 @@ std::optional<InboxItem> itemFromJson(const QJsonValue &json) {
     item.stackSize = json["stackSize"].toInt();
     item.state = json["state"].toString(QStringLiteral("OPEN"));
     item.isInMergeQueue = json["isInMergeQueue"].toBool();
+    item.mergedByViewer = json["mergedByViewer"].toBool();
     const QString approval = json["approval"].toString();
     item.approval = approval == QLatin1String("full") ? Approval::Full : approval == QLatin1String("mine") ? Approval::Mine : Approval::None;
     return item;
@@ -149,6 +154,33 @@ void AppModel::loadInbox() {
     authored = itemsFromJson(stored["authored"]);
     active = itemsFromJson(stored["active"]);
     for (const InboxItem &item : itemsFromJson(stored["others"])) others.insert(item.ref, item);
+    for (const QJsonValue value : stored["suppressedMerges"].toArray()) {
+        if (const auto ref = PRRef::parse(value.toString())) selfMerged.insert(*ref);
+    }
+    auto seed = [&](const QList<InboxItem> &items) {
+        for (const InboxItem &item : items) {
+            if (selfMerged.contains(item.ref) || item.state == QLatin1String("MERGED") || item.state == QLatin1String("CLOSED")) continue;
+            trackedPRs.insert(item.ref, TrackedPR{item.title, item.isInMergeQueue});
+        }
+    };
+    // Only my pull requests and ones in Active get merge notifications.
+    seed(authored);
+    seed(active);
+    auto loadTracked = [&](const QJsonValue &list, bool assumedQueued) {
+        for (const QJsonValue entry : list.toArray()) {
+            const auto ref = PRRef::parse(entry["ref"].toString());
+            if (!ref || selfMerged.contains(*ref) || !(isAuthored(*ref) || isActive(*ref))) continue;
+            auto it = trackedPRs.find(*ref);
+            if (it == trackedPRs.end()) {
+                trackedPRs.insert(*ref, TrackedPR{entry["title"].toString(), assumedQueued || entry["queued"].toBool()});
+            } else {
+                if (it->title.isEmpty()) it->title = entry["title"].toString();
+                it->queued = it->queued || assumedQueued || entry["queued"].toBool();
+            }
+        }
+    };
+    loadTracked(stored["tracked"], false);
+    loadTracked(stored["queued"], true); // older inbox.json
 }
 
 void AppModel::saveInbox() {
@@ -156,11 +188,19 @@ void AppModel::saveInbox() {
     QDir().mkpath(Paths::root());
     QSaveFile file(inboxPath());
     if (!file.open(QIODevice::WriteOnly)) return;
+    QJsonArray tracked;
+    for (auto it = trackedPRs.constBegin(); it != trackedPRs.constEnd(); ++it) {
+        tracked.append(QJsonObject{{"ref", it.key().id()}, {"title", it.value().title}, {"queued", it.value().queued}});
+    }
+    QJsonArray suppressed;
+    for (const PRRef &ref : selfMerged) suppressed.append(ref.id());
     file.write(QJsonDocument(QJsonObject{
         {"reviewRequested", itemsToJson(reviewRequested)},
         {"authored", itemsToJson(authored)},
         {"active", itemsToJson(active)},
         {"others", itemsToJson(others.values())},
+        {"tracked", tracked},
+        {"suppressedMerges", suppressed},
     }).toJson(QJsonDocument::Compact));
     if (file.commit()) QFile::setPermissions(inboxPath(), QFileDevice::ReadOwner | QFileDevice::WriteOwner);
 }
@@ -183,8 +223,16 @@ PRStore *AppModel::store(const PRRef &ref) {
     if (!slot) {
         slot = new PRStore(ref, this);
         // Rows that aren't in the inbox take their title and author from the loaded PR.
-        connect(slot, &PRStore::detailsChanged, this, [this] { sectionTimer.start(); });
+        connect(slot, &PRStore::detailsChanged, this, [this, slot] {
+            sectionTimer.start();
+            observeStore(slot);
+        });
         connect(slot, &PRStore::wholeFileChanged, this, [this, slot] { wholeFileChanged(slot); });
+        connect(slot, &PRStore::mergedByViewer, this, [this, slot] {
+            selfMerged.insert(slot->ref);
+            trackedPRs.remove(slot->ref);
+            saveInbox();
+        });
     }
     return slot;
 }
@@ -400,6 +448,14 @@ void AppModel::open(QString id) {
     visit();
 }
 
+void AppModel::openFromClipboard() {
+    const QString text = QGuiApplication::clipboard()->text().trimmed();
+    if (text.isEmpty()) return;
+    const auto ref = PRRef::parse(text);
+    if (!ref) return;
+    open(ref->id());
+}
+
 void AppModel::setTab(const QString &tab) {
     if (!selected || tab == currentTab) return;
     show(*selected, tab);
@@ -431,6 +487,78 @@ void AppModel::show(const PRRef &ref, const QString &tab, const QString &wholeFi
         if (wholeFile.isEmpty()) entering->closeWholeFile(); else entering->showWholeFile(wholeFile);
     }
     showing = false;
+}
+
+void AppModel::observeItem(const InboxItem &item, QSet<PRRef> *present) {
+    if (present) present->insert(item.ref);
+    const QString state = item.state.isEmpty() ? QStringLiteral("OPEN") : item.state;
+    if (state == QLatin1String("MERGED")) {
+        const bool suppressed = selfMerged.contains(item.ref);
+        if (const auto found = trackedPRs.constFind(item.ref); found != trackedPRs.constEnd()) {
+            const TrackedPR entry = *found;
+            const bool self = suppressed || (!entry.queued && item.mergedByViewer);
+            const QString title = item.title.isEmpty() ? entry.title : item.title;
+            trackedPRs.remove(item.ref);
+            selfMerged.remove(item.ref);
+            if (!self) notifyMerged(item.ref, title, entry.queued);
+        } else {
+            selfMerged.remove(item.ref);
+        }
+    } else if (state == QLatin1String("CLOSED")) {
+        trackedPRs.remove(item.ref);
+        selfMerged.remove(item.ref);
+    } else if (state == QLatin1String("OPEN")) {
+        const bool eligible = isMine(item.ref) || isActive(item.ref);
+        if (eligible && !selfMerged.contains(item.ref)) {
+            auto &entry = trackedPRs[item.ref];
+            if (!item.title.isEmpty()) entry.title = item.title;
+            entry.queued = item.isInMergeQueue;
+        } else if (!eligible) {
+            trackedPRs.remove(item.ref);
+        }
+    }
+}
+
+void AppModel::observeStore(PRStore *store) {
+    if (!store || !store->details) return;
+    const PRDetails &details = *store->details;
+    const PRRef &ref = store->ref;
+    bool changed = false;
+    if (details.state == QLatin1String("MERGED")) {
+        const bool suppressed = selfMerged.contains(ref);
+        if (const auto found = trackedPRs.constFind(ref); found != trackedPRs.constEnd()) {
+            const TrackedPR entry = *found;
+            const bool self = suppressed || (!entry.queued && details.mergedByViewer);
+            const QString title = details.title.isEmpty() ? entry.title : details.title;
+            trackedPRs.remove(ref);
+            selfMerged.remove(ref);
+            changed = true;
+            if (!self) notifyMerged(ref, title, entry.queued);
+        } else if (selfMerged.remove(ref)) {
+            changed = true;
+        }
+    } else if (details.state == QLatin1String("CLOSED")) {
+        const bool removedTracked = trackedPRs.remove(ref);
+        const bool removedSelf = selfMerged.remove(ref);
+        changed = changed || removedTracked || removedSelf;
+    } else {
+        const bool eligible = isMine(ref) || isActive(ref);
+        if (eligible && !selfMerged.contains(ref)) {
+            auto &entry = trackedPRs[ref];
+            if (entry.title != details.title || entry.queued != details.isInMergeQueue) changed = true;
+            entry.title = details.title;
+            entry.queued = details.isInMergeQueue;
+        } else if (!eligible) {
+            changed = trackedPRs.remove(ref) || changed;
+        }
+    }
+    if (changed) saveInbox();
+}
+
+void AppModel::notifyMerged(const PRRef &ref, const QString &title, bool queued) {
+    if (!Prefs::shared().notifyQueuedMerge()) return;
+    const QString name = title.trimmed().isEmpty() ? ref.id() : QStringLiteral("%1 — %2").arg(ref.id(), title.trimmed());
+    Notifier::show(queued ? QStringLiteral("Queued pull request merged") : QStringLiteral("Pull request merged"), name);
 }
 
 void AppModel::visit() {
@@ -530,6 +658,7 @@ void AppModel::dismissFromActive(QString id) {
     dismissed.insert(ref->id(), QDateTime::currentDateTimeUtc());
     addedToActive.removeAll(*ref);
     active.removeIf([&](const InboxItem &item) { return item.ref == *ref; });
+    if (!isMine(*ref)) trackedPRs.remove(*ref);
     save();
     rebuildSections();
 }
@@ -683,6 +812,25 @@ Task<void> AppModel::refresh() {
             if (const auto item = inboxItem(pin.ref)) pin.title = item->title;
         }
         co_await loadOthers();
+        QSet<PRRef> present;
+        for (const InboxItem &item : std::as_const(reviewRequested)) observeItem(item, &present);
+        for (const InboxItem &item : std::as_const(authored)) observeItem(item, &present);
+        for (const InboxItem &item : std::as_const(active)) observeItem(item, &present);
+        for (const InboxItem &item : std::as_const(others)) observeItem(item, &present);
+        // A merged PR drops out of the open searches; ask about the tracked ones that vanished.
+        const QList<PRRef> tracked = trackedPRs.keys();
+        for (const PRRef &ref : tracked) {
+            if (present.contains(ref) || !trackedPRs.contains(ref)) continue;
+            try {
+                if (const auto result = co_await GitHub::shared().inboxItem(ref)) {
+                    observeItem(result->item, nullptr);
+                } else {
+                    trackedPRs.remove(ref);
+                    selfMerged.remove(ref);
+                }
+            } catch (const std::exception &) {
+            }
+        }
         save();
         saveInbox();
     } catch (const std::exception &error) {

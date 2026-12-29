@@ -232,6 +232,8 @@ struct PRDetails {
     bool isDraft = false;
     /// Waiting in the base branch's merge queue.
     bool isInMergeQueue = false;
+    /// Whether GitHub says the viewer was the one who merged this pull request.
+    bool mergedByViewer = false;
     QString url;
     User author;
     QDateTime createdAt;
@@ -291,6 +293,8 @@ struct InboxItem {
     QString state = QStringLiteral("OPEN");
     /// Waiting in the base branch's merge queue.
     bool isInMergeQueue = false;
+    /// Whether GitHub says the viewer was the one who merged this pull request.
+    bool mergedByViewer = false;
     /// When the viewer's latest review approved the PR, if it did. Used to keep approved PRs out of Active
     /// until there is newer activity involving the viewer.
     QDateTime viewerApprovedAt;

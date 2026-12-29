@@ -54,6 +54,8 @@ public:
     bool canGoForward() const { return historyAt + 1 < history.size(); }
 
     Q_INVOKABLE void open(QString id);
+    /// Opens the pull request named by the text currently on the clipboard, if it names one.
+    Q_INVOKABLE void openFromClipboard();
     /// Whether a web address is a pull request's, which `open` can show here instead of in the browser.
     Q_INVOKABLE bool isPullRequestLink(QString link) const { return link.startsWith(QLatin1String("http")) && PRRef::parse(link).has_value(); }
     /// Back and forward through the tabs of pull requests that have been looked at, like a browser's
@@ -117,6 +119,10 @@ private:
     Task<void> fetchForActive(PRRef ref);
     Task<void> lookUp(int number, int generation);
     void noteOpened(const PRRef &ref);
+    /// Tracks my/Active PRs while open, and notifies when one turns up merged by someone else.
+    void observeItem(const InboxItem &item, QSet<PRRef> *present);
+    void observeStore(PRStore *store);
+    void notifyMerged(const PRRef &ref, const QString &title, bool queued);
     std::optional<InboxItem> inboxItem(const PRRef &ref) const;
     /// What a sidebar row shows for a PR: its inbox entry, or failing that one fetched for it alone.
     std::optional<InboxItem> rowItem(const PRRef &ref) const;
@@ -155,6 +161,14 @@ private:
     QList<PRRef> recent;
     /// Rows for pinned and recent PRs that the inbox searches don't return, such as merged ones.
     QHash<PRRef, InboxItem> others;
+    struct TrackedPR {
+        QString title;
+        bool queued = false;
+    };
+    /// My/Active PRs seen open, kept until they merge or close, so a merge can be noticed.
+    QHash<PRRef, TrackedPR> trackedPRs;
+    /// PRs the viewer merged directly; kept across a restart until the merged state is seen.
+    QSet<PRRef> selfMerged;
     std::optional<PRRef> selected;
     QString inboxError;
     bool isLoadingInbox = false;

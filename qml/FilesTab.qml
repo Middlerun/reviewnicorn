@@ -27,7 +27,7 @@ Rectangle {
             if (!entry) continue
             const y = entry.y + column.y
             if (y > top + list.height) break
-            if (entry.item.kind === "group" && y < top) { group = entry.item; file = null }
+            if (entry.item.kind === "group" && !entry.item.collapsed && y < top) { group = entry.item; file = null }
             // What the stuck group heading covers at the top of the list.
             const inset = group ? stuckGroupHeader.height + 4 : 0
             if (entry.item.kind === "file" && entry.item.expanded && y < top + inset && y + entry.height - 12 > top + inset + 70) file = entry.item
@@ -56,6 +56,8 @@ Rectangle {
             findTimer.restart()
         }
         function onLineTargetChanged() { root.scrollToTarget() }
+        function onFileCollapsed(path) { root.rememberCollapsed(path) }
+        function onGroupCollapsed(number) { root.rememberGroupCollapsed(number) }
     }
     Timer {
         id: findTimer
@@ -71,21 +73,52 @@ Rectangle {
             if (serial >= 0 && root.store.lineTarget.serial === serial) root.store.clearLineTarget()
         }
     }
-    // Collapsing a file from its stuck header removes everything that was on screen, which would leave the
-    // list scrolled somewhere past the file. Bring the file's row back to the top instead.
+    // Collapsing a file or group removes everything that was on screen, which can leave the list scrolled
+    // past it or its row under a stuck heading. Keep the collapsed row in view: bring it back below the
+    // stuck group heading if it ended up above the view, or into the view if it ended up below it.
+    property var collapseCandidate: null
+    function rememberCollapse(target, top) {
+        const distance = Math.abs(top - list.contentY)
+        if (!root.collapseCandidate || distance < root.collapseCandidate.distance) {
+            root.collapseCandidate = { group: target.group, path: target.path, distance: distance }
+        }
+        returnTimer.group = root.collapseCandidate.group
+        returnTimer.path = root.collapseCandidate.path
+        returnTimer.restart()
+    }
+    function rememberCollapsed(path) {
+        const entry = root.delegateFor(path)
+        if (!entry) return
+        root.rememberCollapse({ group: -1, path: path }, entry.y + column.y)
+    }
+    function rememberGroupCollapsed(number) {
+        for (let i = 0; i < rows.count; i++) {
+            const entry = rows.itemAt(i)
+            if (!entry || entry.item.kind !== "group" || entry.item.number !== number) continue
+            root.rememberCollapse({ group: number, path: "" }, entry.y + column.y)
+            return
+        }
+    }
     Timer {
         id: returnTimer
         property string path
         property int group: -1
         interval: 30
         onTriggered: {
+            root.collapseCandidate = null
             for (let i = 0; i < rows.count; i++) {
                 const entry = rows.itemAt(i)
                 if (!entry) continue
                 const match = group >= 0 ? entry.item.kind === "group" && entry.item.number === group
                                          : entry.item.kind === "file" && entry.item.path === path
                 if (!match) continue
-                list.scrollTo(entry.y + column.y - (group < 0 && root.stuckGroup ? stuckGroupHeader.height + 8 : 0))
+                const top = entry.y + column.y
+                const bottom = top + entry.height
+                const overlay = group < 0 && root.stuckGroup ? stuckGroupHeader.height + 8 : 0
+                const viewTop = list.contentY + overlay
+                const viewBottom = list.contentY + list.height
+                if (top < viewTop) list.scrollTo(top - overlay)
+                else if (bottom > viewBottom) list.scrollTo(bottom - list.height)
                 break
             }
         }

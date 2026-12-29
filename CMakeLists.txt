@@ -52,6 +52,7 @@ qt_add_executable(reviewnicorn
     src/app/imageproviders.cpp src/app/imageproviders.h
     src/app/listmodel.cpp src/app/listmodel.h
     src/app/main.cpp
+    src/app/notifier.cpp src/app/notifier.h
     src/app/prefs.cpp src/app/prefs.h
     src/app/prstore.cpp src/app/prstore.h
     src/app/richtext.cpp src/app/richtext.h
@@ -81,6 +82,7 @@ set_target_properties(reviewnicorn PROPERTIES
     WIN32_EXECUTABLE TRUE
     MACOSX_BUNDLE TRUE
     MACOSX_BUNDLE_BUNDLE_NAME Reviewnicorn
+    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_GUI_IDENTIFIER dev.reviewnicorn.app
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
 )
@@ -90,6 +92,23 @@ if(APPLE)
     set_source_files_properties("${reviewnicorn_icon}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     target_sources(reviewnicorn PRIVATE "${reviewnicorn_icon}")
     set_target_properties(reviewnicorn PROPERTIES MACOSX_BUNDLE_ICON_FILE AppIcon.icns)
+    # macOS caches the icon by bundle; touching the bundle and re-registering it makes an incremental build
+    # pick up a changed icon without ./dev clean.
+    find_program(REVIEWNICORN_LSREGISTER lsregister
+        PATHS
+            "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support"
+            "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support")
+    set(refresh_commands
+        COMMAND "${CMAKE_COMMAND}" -E touch "$<TARGET_BUNDLE_DIR:reviewnicorn>"
+        COMMAND "${CMAKE_COMMAND}" -E touch "$<TARGET_BUNDLE_DIR:reviewnicorn>/Contents/Info.plist")
+    if(REVIEWNICORN_LSREGISTER)
+        list(APPEND refresh_commands COMMAND "${REVIEWNICORN_LSREGISTER}" -f "$<TARGET_BUNDLE_DIR:reviewnicorn>")
+    endif()
+    add_custom_target(reviewnicorn_bundle ALL
+        ${refresh_commands}
+        COMMENT "Refreshing the macOS app bundle"
+        DEPENDS reviewnicorn
+        VERBATIM)
 endif()
 target_include_directories(reviewnicorn PRIVATE src/app)
 if(REVIEWNICORN_DEV_AIDS)

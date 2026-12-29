@@ -58,7 +58,7 @@ const QString metaFields = QStringLiteral("id body viewerCanUpdate viewerCanDele
 
 const QString inboxFields = QStringLiteral(R"(
     number title state isDraft updatedAt additions deletions changedFiles
-    isInMergeQueue baseRefName reviewDecision
+    isInMergeQueue mergedBy { login } baseRefName reviewDecision
     latestOpinionatedReviews(first: 30) { nodes { state author { login } } }
     viewerLatestReview { state submittedAt }
     files(first: %1) { nodes { path } }
@@ -442,6 +442,8 @@ Task<std::optional<InboxItem>> GitHub::inboxItem(QJsonValue node, QString viewer
     }
     item.state = node["state"].toString(QStringLiteral("OPEN"));
     item.isInMergeQueue = node["isInMergeQueue"].toBool();
+    const QString mergedBy = text(node["mergedBy"]["login"]);
+    item.mergedByViewer = !mergedBy.isEmpty() && mergedBy.compare(viewer, Qt::CaseInsensitive) == 0;
     if (text(node["viewerLatestReview"]["state"]) == QLatin1String("APPROVED")
         && node["viewerLatestReview"]["submittedAt"].isString()) {
         item.viewerApprovedAt = date(node["viewerLatestReview"]["submittedAt"]);
@@ -534,7 +536,7 @@ Task<PRDetails> GitHub::details(PRRef ref) {
           viewer { login }
           repository(owner: $owner, name: $repo) {
             pullRequest(number: $number) {
-              id title body bodyHTML state isDraft isInMergeQueue url createdAt
+              id title body bodyHTML state isDraft isInMergeQueue mergedBy { login } url createdAt
               viewerCanUpdate %1
               author { login avatarUrl }
               baseRefName headRefName headRefOid
@@ -692,6 +694,8 @@ Task<PRDetails> GitHub::details(PRRef ref) {
     details.deletions = pr["deletions"].toInt();
     details.reviewDecision = text(pr["reviewDecision"]);
     details.viewerLogin = text(data["viewer"]["login"]);
+    const QString mergedBy = text(pr["mergedBy"]["login"]);
+    details.mergedByViewer = !mergedBy.isEmpty() && mergedBy.compare(details.viewerLogin, Qt::CaseInsensitive) == 0;
     details.timeline = co_await timeline(ref, details.threads);
     co_return details;
 }

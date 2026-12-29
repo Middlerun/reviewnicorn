@@ -27,6 +27,8 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.FindPrevious, "Ctrl+Shift+G"]; onActivated: App.findStep(-1) }
     Shortcut { sequences: [StandardKey.Refresh, "F5"]; onActivated: App.refreshInbox() }
     Shortcut { sequences: [StandardKey.Preferences]; onActivated: settings.open() }
+    // Cmd+O on a Mac, Ctrl+O elsewhere: opens the pull request whose URL is on the clipboard.
+    Shortcut { sequences: [StandardKey.Open]; onActivated: App.openFromClipboard() }
     // Ctrl+L, or Cmd+L on a Mac: the filter and address field, as in a browser.
     Shortcut { sequence: "Ctrl+L"; onActivated: sidebar.focusFilter() }
     // The mouse's back and forward buttons do the same; the app listens for those itself.

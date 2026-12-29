@@ -161,7 +161,7 @@ public:
     Q_INVOKABLE void collapseGroups();
     /// Opens the groups that still have a file to look at and closes the rest.
     Q_INVOKABLE void expandUnviewedGroups();
-    Q_INVOKABLE void toggleViewed(QString path);
+    Q_INVOKABLE void toggleViewed(QString path, bool announceCollapse = true);
     /// Marks every file of a group as viewed, or if they all are already, as not viewed.
     Q_INVOKABLE void toggleGroupViewed(int number);
     Q_INVOKABLE void markTrivialViewed();
@@ -266,6 +266,12 @@ signals:
     void notesChanged();
     /// What a file's diff shows has changed: context revealed, contents loaded, whitespace setting.
     void displayChanged(QString path);
+    /// A file that was expanded has just been collapsed, so its row is kept in view.
+    void fileCollapsed(QString path);
+    /// A group that was expanded has just been collapsed, so its heading is kept in view.
+    void groupCollapsed(int number);
+    /// The viewer just merged this pull request directly (not through auto-merge or the merge queue).
+    void mergedByViewer();
 
 private:
     Task<void> load();
