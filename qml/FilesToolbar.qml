@@ -60,29 +60,6 @@ Item {
             title: "Files"
             rightPadding: 9
             Line {
-                Folding {
-                    noun: "file"
-                    unviewedTip: "Expand the files you haven't viewed and collapse the rest"
-                    onExpandAll: root.store.expandAll()
-                    onCollapseAll: root.store.collapseAll()
-                    onExpandUnviewed: root.store.expandUnviewed()
-                }
-                TickBox {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "Riskiest first"
-                    tip: "Order files and folders by category instead of by name"
-                    checked: root.store.sortByAttention
-                    onToggled: root.store.sortByAttention = !root.store.sortByAttention
-                }
-                TickBox {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "De-emphasise tests"
-                    tip: "Show test files small and faint, as if they were Trivial"
-                    checked: Prefs.dimTests
-                    onToggled: Prefs.dimTests = !Prefs.dimTests
-                }
-            }
-            Line {
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
                     height: 22
@@ -120,6 +97,29 @@ Item {
                     text: "Mark trivial viewed"
                     tip: "Mark the " + root.store.trivialUnviewedCount + " unviewed files categorised as Trivial as viewed"
                     onClicked: root.store.markTrivialViewed()
+                }
+            }
+            Line {
+                Folding {
+                    noun: "file"
+                    unviewedTip: "Expand the files you haven't viewed and collapse the rest"
+                    onExpandAll: root.store.expandAll()
+                    onCollapseAll: root.store.collapseAll()
+                    onExpandUnviewed: root.store.expandUnviewed()
+                }
+                TickBox {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Riskiest first"
+                    tip: "Order files and folders by category instead of by name"
+                    checked: root.store.sortByAttention
+                    onToggled: root.store.sortByAttention = !root.store.sortByAttention
+                }
+                TickBox {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "De-emphasise tests"
+                    tip: "Show test files small and faint, as if they were Trivial"
+                    checked: Prefs.dimTests
+                    onToggled: Prefs.dimTests = !Prefs.dimTests
                 }
             }
         }

@@ -553,6 +553,7 @@ Task<PRDetails> GitHub::details(PRRef ref) {
                 ... on User { login avatarUrl }
                 ... on Team { name slug }
               } } }
+              latestOpinionatedReviews(first: 50) { nodes { state author { login avatarUrl } } }
               latestReviews(first: 50) { nodes { state author { login avatarUrl } } }
               commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
                 __typename
@@ -590,15 +591,35 @@ Task<PRDetails> GitHub::details(PRRef ref) {
     }
 
     // Reviewers: everyone who has reviewed, with requested reviewers shown as pending
-    // (a re-request after a review puts them back to pending, as on GitHub).
-    for (const QJsonValue review : pr["latestReviews"]["nodes"].toArray()) {
-        const User author = user(review["author"]);
-        if (author.isNull()) continue;
-        const QString state = text(review["state"]);
-        const Reviewer::State parsed = state == QLatin1String("APPROVED") ? Reviewer::Approved
+    // (a re-request after a review puts them back to pending, as on GitHub). A later plain comment
+    // does not replace an earlier approval, so approval state comes from the latest opinionated review.
+    auto parsedState = [](const QString &state) {
+        return state == QLatin1String("APPROVED") ? Reviewer::Approved
             : state == QLatin1String("CHANGES_REQUESTED") ? Reviewer::ChangesRequested
             : state == QLatin1String("DISMISSED") ? Reviewer::Dismissed : Reviewer::Commented;
-        details.reviewers.append(Reviewer{author, parsed, false, {}});
+    };
+    QHash<QString, QString> opinionatedState;
+    for (const QJsonValue review : pr["latestOpinionatedReviews"]["nodes"].toArray()) {
+        const QString login = text(review["author"]["login"]);
+        if (!login.isEmpty()) opinionatedState.insert(login.toLower(), text(review["state"]));
+    }
+    QSet<QString> reviewerLogins;
+    auto addReviewer = [&](const QJsonValue &review, const QString &state) {
+        const User author = user(review["author"]);
+        if (author.isNull()) return;
+        const QString key = author.login.toLower();
+        if (reviewerLogins.contains(key)) return;
+        reviewerLogins.insert(key);
+        details.reviewers.append(Reviewer{author, parsedState(state), false, {}});
+    };
+    for (const QJsonValue review : pr["latestReviews"]["nodes"].toArray()) {
+        const QString login = text(review["author"]["login"]);
+        const QString state = opinionatedState.value(login.toLower(), text(review["state"]));
+        addReviewer(review, state);
+    }
+    for (const QJsonValue review : pr["latestOpinionatedReviews"]["nodes"].toArray()) {
+        const QString login = text(review["author"]["login"]);
+        addReviewer(review, opinionatedState.value(login.toLower()));
     }
     for (const QJsonValue request : pr["reviewRequests"]["nodes"].toArray()) {
         const QJsonValue requested = request["requestedReviewer"];
@@ -606,7 +627,9 @@ Task<PRDetails> GitHub::details(PRRef ref) {
         // A team is shown by name, without an avatar.
         if (reviewer.isNull()) reviewer = User{text(requested["name"]), {}};
         if (reviewer.isNull()) continue;
-        details.reviewers.removeIf([&](const Reviewer &existing) { return existing.user.login == reviewer.login; });
+        details.reviewers.removeIf([&](const Reviewer &existing) {
+            return existing.user.login.compare(reviewer.login, Qt::CaseInsensitive) == 0;
+        });
         const QString slug = text(requested["slug"]);
         const QString handle = slug.isEmpty() ? u'@' + reviewer.login : QStringLiteral("@%1/%2").arg(ref.owner, slug);
         details.reviewers.append(Reviewer{reviewer, Reviewer::Pending, request["asCodeOwner"].toBool(), handle.toLower()});

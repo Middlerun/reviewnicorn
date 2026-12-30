@@ -75,6 +75,7 @@ qt_add_qml_module(reviewnicorn
         resources/github-markdown-dark.css
 )
 
+set(REVIEWNICORN_PLIST_TEMPLATE "${CMAKE_CURRENT_SOURCE_DIR}/resources/Info.plist.in")
 set_target_properties(reviewnicorn PROPERTIES
     OUTPUT_NAME Reviewnicorn
     # The QML module already has a folder called Reviewnicorn in the build directory.
@@ -85,6 +86,7 @@ set_target_properties(reviewnicorn PROPERTIES
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_GUI_IDENTIFIER dev.reviewnicorn.app
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+    MACOSX_BUNDLE_INFO_PLIST "${REVIEWNICORN_PLIST_TEMPLATE}"
 )
 if(APPLE)
     # The icon Finder and the Dock show. Made by scripts/make-icon.py.
@@ -92,15 +94,26 @@ if(APPLE)
     set_source_files_properties("${reviewnicorn_icon}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     target_sources(reviewnicorn PRIVATE "${reviewnicorn_icon}")
     set_target_properties(reviewnicorn PROPERTIES MACOSX_BUNDLE_ICON_FILE AppIcon.icns)
-    # macOS caches the icon by bundle; touching the bundle and re-registering it makes an incremental build
-    # pick up a changed icon without ./dev clean.
+    # Keep a build-time copy of Info.plist so the bundle is repaired after clean/reconfigure gaps, rather
+    # than ending up empty or missing. macOS caches the icon by bundle; touching the bundle and
+    # re-registering it makes an incremental build pick up a changed icon without ./dev clean.
+    set(MACOSX_BUNDLE_BUNDLE_NAME "Reviewnicorn")
+    set(MACOSX_BUNDLE_GUI_IDENTIFIER "dev.reviewnicorn.app")
+    set(MACOSX_BUNDLE_EXECUTABLE_NAME "Reviewnicorn")
+    set(MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
+    set(MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
+    set(MACOSX_BUNDLE_ICON_FILE "AppIcon.icns")
+    set(MACOSX_BUNDLE_COPYRIGHT "")
+    set(MACOSX_BUNDLE_INFO_PLIST_CONFIGURED "${CMAKE_CURRENT_BINARY_DIR}/ReviewnicornInfo.plist")
+    configure_file("${REVIEWNICORN_PLIST_TEMPLATE}" "${MACOSX_BUNDLE_INFO_PLIST_CONFIGURED}")
     find_program(REVIEWNICORN_LSREGISTER lsregister
         PATHS
             "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support"
             "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support")
     set(refresh_commands
-        COMMAND "${CMAKE_COMMAND}" -E touch "$<TARGET_BUNDLE_DIR:reviewnicorn>"
-        COMMAND "${CMAKE_COMMAND}" -E touch "$<TARGET_BUNDLE_DIR:reviewnicorn>/Contents/Info.plist")
+        COMMAND "${CMAKE_COMMAND}" -E rm -f "$<TARGET_BUNDLE_DIR:reviewnicorn>/Contents/Info.plist"
+        COMMAND "${CMAKE_COMMAND}" -E copy "${MACOSX_BUNDLE_INFO_PLIST_CONFIGURED}" "$<TARGET_BUNDLE_DIR:reviewnicorn>/Contents/Info.plist"
+        COMMAND "${CMAKE_COMMAND}" -E touch "$<TARGET_BUNDLE_DIR:reviewnicorn>")
     if(REVIEWNICORN_LSREGISTER)
         list(APPEND refresh_commands COMMAND "${REVIEWNICORN_LSREGISTER}" -f "$<TARGET_BUNDLE_DIR:reviewnicorn>")
     endif()

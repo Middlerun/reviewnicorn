@@ -1261,8 +1261,34 @@ void PRStore::collapseAll() {
 
 void PRStore::expandUnviewed() {
     const QSet<QString> wasExpanded = expanded;
-    expandAll();
-    expanded.subtract(viewed);
+    QSet<QString> unviewed;
+    for (const PRFile &file : std::as_const(files)) {
+        if (!viewed.contains(file.path)) unviewed.insert(file.path);
+    }
+    expanded = unviewed;
+    // Open only the groups and folders that contain an unviewed file; leave the rest as they are.
+    for (auto it = groupPaths.constBegin(); it != groupPaths.constEnd(); ++it) {
+        const bool hasUnviewed = std::any_of(it->cbegin(), it->cend(), [&](const QString &path) { return unviewed.contains(path); });
+        if (hasUnviewed) collapsedGroups.remove(it.key());
+    }
+    for (auto it = collapsedDirectories.begin(); it != collapsedDirectories.end();) {
+        const QString key = *it;
+        const int separator = key.indexOf(scopeSeparator);
+        const QString scope = separator >= 0 ? key.left(separator) : QString();
+        const QString folder = separator >= 0 ? key.mid(separator + 1) : key;
+        QStringList candidates;
+        if (scope.startsWith(QLatin1String("group"))) {
+            candidates = groupPaths.value(scope.mid(5).toInt());
+        } else {
+            for (const PRFile &file : std::as_const(files)) candidates.append(file.path);
+        }
+        const QString prefix = folder + u'/';
+        const bool hasUnviewed = std::any_of(candidates.cbegin(), candidates.cend(), [&](const QString &path) {
+            return unviewed.contains(path) && path.startsWith(prefix);
+        });
+        if (hasUnviewed) it = collapsedDirectories.erase(it); else ++it;
+    }
+    scheduleRows();
     for (const QString &path : wasExpanded) {
         if (viewed.contains(path)) emit fileCollapsed(path);
     }

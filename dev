@@ -104,7 +104,7 @@ if [ "$command" = test ]; then
 fi
 
 # A stale bundle can lose its Info.plist, which is what macOS reads the app icon from; a configure recreates it.
-if [ "$(uname)" = Darwin ] && [ -d "$build/bin/Reviewnicorn.app/Contents" ] && [ ! -f "$build/bin/Reviewnicorn.app/Contents/Info.plist" ]; then
+if [ "$(uname)" = Darwin ] && [ -d "$build/bin/Reviewnicorn.app/Contents" ] && [ ! -s "$build/bin/Reviewnicorn.app/Contents/Info.plist" ]; then
     cmake -S "$root" -B "$build" -DREVIEWNICORN_DEV_AIDS=ON ${qt_prefix:+-DCMAKE_PREFIX_PATH="$qt_prefix"}
 fi
 
